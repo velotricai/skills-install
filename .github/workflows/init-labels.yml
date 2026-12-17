@@ -24,7 +24,8 @@ jobs:
           # 已知的 label 列表 + 颜色 + 描述
           # 格式: name|color|description
           declare -a LABELS=(
-            "join-request|0e8a16|加入 velotricai 组织申请（auto-invite workflow 触发条件）"
+            "join-request|0e8a16|加入 velotricai 组织申请（提交后通知管理员审核）"
+            "approved|1d76db|管理员已确认申请人身份（触发自动发送组织邀请）"
             "skill-request|fbca04|新 skill 需求"
             "bug|d73a4a|缺陷"
             "documentation|0075ca|文档改进"

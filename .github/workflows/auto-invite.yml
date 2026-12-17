@@ -1,11 +1,14 @@
 name: Auto-invite to velotricai org
 
-# v0.8 设计：撤销 allowlist（增加 perry 维护成本，违反"减少维护成本"原则）
-#   退回 v0.7 全自动 + 飞书监督。安全靠：
-#   1. 飞书每次入组通知 perry（perry 看到不认识的人 1 click revoke）
-#   2. velotricai 是私有 org，新成员只 read 权限（CODEOWNERS 拦 push）
-#   3. admin 随时 revoke 兜底
-# 触发：labeled / reopened（去掉 opened，避免 issue label 还没加上时跑空）
+# v0.9 安全加固（2026-12-17）：
+#   公开仓库严禁对未确认身份的外部账号直接发放私有组织（含 contributors 写权限）邀请。
+#   改为两段式低摩擦门禁：
+#   1. 申请人提交 [加入申请]（自动带 join-request 标签）：
+#      - 若已是组织成员 → 自动提示并关闭 issue
+#      - 若非成员 → 飞书通知管理员核对姓名，issue 回复等待确认
+#   2. 管理员在 GitHub issue 上添加 `approved` 标签：
+#      - 校验打标人具备仓库 admin/maintain 权限
+#      - 自动发送 velotricai 组织邀请（加入 contributors 组）、回复 issue 并关闭、飞书通知留痕
 
 on:
   issues:
@@ -16,23 +19,29 @@ permissions:
   contents: read
 
 jobs:
-  invite:
-    if: contains(github.event.issue.title, '[加入申请]') || contains(github.event.issue.labels.*.name, 'join-request')
+  handle-join-request:
+    if: >-
+      github.event.label.name == 'approved' ||
+      github.event.label.name == 'join-request' ||
+      (github.event.action == 'reopened' && contains(github.event.issue.labels.*.name, 'join-request'))
     runs-on: ubuntu-latest
     env:
       FEISHU_WEBHOOK: ${{ secrets.FEISHU_NOTIFY_WEBHOOK }}
+      REPO: ${{ github.repository }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_URL: ${{ github.event.issue.html_url }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      USERNAME: ${{ github.event.issue.user.login }}
+      USER_ID: ${{ github.event.issue.user.id }}
+      EVENT_ACTION: ${{ github.event.action }}
+      LABEL_NAME: ${{ github.event.label.name }}
+      ACTOR: ${{ github.actor }}
+      HAS_APPROVED_LABEL: ${{ contains(github.event.issue.labels.*.name, 'approved') }}
     steps:
-      - name: 拿 issue 作者身份（GitHub 已经验证过存在）
-        id: who
-        run: |
-          echo "username=${{ github.event.issue.user.login }}" >> "$GITHUB_OUTPUT"
-          echo "user_id=${{ github.event.issue.user.id }}" >> "$GITHUB_OUTPUT"
-
-      - name: 检查是否已是 velotricai 成员
+      - name: 检查申请人是否已是 velotricai 成员
         id: membership
         env:
           GH_TOKEN: ${{ secrets.ORG_INVITE_TOKEN }}
-          USERNAME: ${{ steps.who.outputs.username }}
         run: |
           if gh api "/orgs/velotricai/members/$USERNAME" --silent 2>/dev/null; then
             echo "already_member=true" >> "$GITHUB_OUTPUT"
@@ -40,42 +49,66 @@ jobs:
             echo "already_member=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: 已是成员 → 友好提示
+      - name: 已是成员 → 提示并关闭
         if: steps.membership.outputs.already_member == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
-          USERNAME: ${{ steps.who.outputs.username }}
         run: |
           gh issue comment "$ISSUE_NUMBER" \
-            --repo "${{ github.repository }}" \
+            --repo "$REPO" \
             --body "ℹ️ \`@$USERNAME\` 已经是 velotricai 组织成员了。直接回到 [安装指南](https://github.com/velotricai/skills-install) 继续装 skill 即可。"
           gh issue close "$ISSUE_NUMBER" \
-            --repo "${{ github.repository }}" \
+            --repo "$REPO" \
             --reason "completed"
 
-      - name: 已是成员 → 飞书通知（监督所有入组事件）
-        if: steps.membership.outputs.already_member == 'true' && env.FEISHU_WEBHOOK != ''
+      - name: 新申请（未加 approved 标签）→ 回复等待确认并飞书通知管理员
+        if: steps.membership.outputs.already_member == 'false' && env.LABEL_NAME != 'approved' && env.HAS_APPROVED_LABEL != 'true'
         env:
-          USERNAME: ${{ steps.who.outputs.username }}
-          ISSUE_URL: ${{ github.event.issue.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          MESSAGE="ℹ️ velotricai 入组申请（已是成员）
+          gh issue comment "$ISSUE_NUMBER" \
+            --repo "$REPO" \
+            --body "⏳ 已收到 \`@$USERNAME\` 的加入申请，已通过飞书通知平台维护者确认同事身份。
 
-          GitHub 用户：@$USERNAME（已经是成员，无需重复邀请）
-          时间：$(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S')
+          **下一步**：
+          1. 管理员在当前 issue 添加 \`approved\` 标签后，系统会自动发送邀请邮件（若着急可在飞书提醒一声维护者）
+          2. 收到邮件后点 **Accept invitation**（或打开 https://github.com/orgs/velotricai/invitation 接受）
+          3. 接受后回到你的 AI 说 \`好了，继续安装\`"
 
-          查看 issue：$ISSUE_URL"
-          PAYLOAD=$(jq -n --arg t "$MESSAGE" '{msg_type: "text", content: {text: $t}}')
-          curl -s -X POST -H "Content-Type: application/json" -d "$PAYLOAD" "$FEISHU_WEBHOOK" | head -200
+          if [ -n "${FEISHU_WEBHOOK:-}" ]; then
+            CLEAN_BODY=$(printf '%s' "$ISSUE_BODY" | head -c 400)
+            MESSAGE="🔔 velotricai 入组申请待确认
 
-      - name: 发送组织邀请
-        if: steps.membership.outputs.already_member == 'false'
+          GitHub 用户：@$USERNAME
+          申请说明：
+          $CLEAN_BODY
+
+          👉 确认是公司同事后，打开链接添加 approved 标签即自动发邀请：
+          $ISSUE_URL"
+            PAYLOAD=$(jq -n --arg t "$MESSAGE" '{msg_type: "text", content: {text: $t}}')
+            curl -sS -X POST -H "Content-Type: application/json" -d "$PAYLOAD" "$FEISHU_WEBHOOK" | head -200
+          fi
+
+      - name: 校验 approved 打标人权限
+        if: steps.membership.outputs.already_member == 'false' && (env.LABEL_NAME == 'approved' || (env.EVENT_ACTION == 'reopened' && env.HAS_APPROVED_LABEL == 'true'))
+        id: check_approver
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PERM=$(gh api "/repos/$REPO/collaborators/$ACTOR/permission" -q .permission 2>/dev/null || echo "none")
+          if [ "$PERM" = "admin" ] || [ "$PERM" = "maintain" ]; then
+            echo "authorized=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "authorized=false" >> "$GITHUB_OUTPUT"
+            echo "::error::Actor @$ACTOR has permission '$PERM', not admin/maintain."
+            exit 1
+          fi
+
+      - name: 管理员已批准 → 发送组织邀请
+        if: steps.check_approver.outputs.authorized == 'true'
         id: invite
         env:
           GH_TOKEN: ${{ secrets.ORG_INVITE_TOKEN }}
-          USER_ID: ${{ steps.who.outputs.user_id }}
-          USERNAME: ${{ steps.who.outputs.username }}
         run: |
           TEAM_ID=$(gh api /orgs/velotricai/teams/contributors -q .id)
 
@@ -87,7 +120,6 @@ jobs:
             echo "invited=true" >> "$GITHUB_OUTPUT"
           else
             ERR_CONTENT=$(cat /tmp/invite-err)
-            # 422 = 已存在 invitation；race condition 兼容
             if echo "$ERR_CONTENT" | grep -q "422"; then
               echo "invited=true" >> "$GITHUB_OUTPUT"
               echo "（已存在 pending invitation，视为成功）"
@@ -101,55 +133,43 @@ jobs:
             fi
           fi
 
-      - name: 邀请成功 → 评论 issue
+      - name: 邀请成功 → 评论关闭 issue 并飞书留痕
         if: steps.invite.outputs.invited == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
-          USERNAME: ${{ steps.who.outputs.username }}
         run: |
           gh issue comment "$ISSUE_NUMBER" \
-            --repo "${{ github.repository }}" \
-            --body "✅ 已邀请 @$USERNAME 加入 velotricai 组织。
+            --repo "$REPO" \
+            --body "✅ 管理员已确认，已邀请 \`@$USERNAME\` 加入 velotricai 组织。
 
           **下一步**：
-          1. 去你 GitHub 注册时用的邮箱，找一封标题含 \`velotricai\` 的邀请邮件
-          2. 点邮件里的 **Accept invitation**（或者直接打开 https://github.com/orgs/velotricai/invitation 接受）
+          1. 去你 GitHub 注册邮箱找标题含 \`velotricai\` 的邀请邮件
+          2. 点邮件里的 **Accept invitation**（或直接打开 https://github.com/orgs/velotricai/invitation 接受）
           3. 接受后回到 [安装指南](https://github.com/velotricai/skills-install)，跟你的 AI 说 \`继续装 velotric skills\`"
           gh issue close "$ISSUE_NUMBER" \
-            --repo "${{ github.repository }}" \
+            --repo "$REPO" \
             --reason "completed"
 
-      - name: 邀请成功 → 飞书通知 perry
-        if: steps.invite.outputs.invited == 'true' && env.FEISHU_WEBHOOK != ''
-        env:
-          USERNAME: ${{ steps.who.outputs.username }}
-          ISSUE_URL: ${{ github.event.issue.html_url }}
-        run: |
-          MESSAGE="🎉 velotricai 自动入组通知
+          if [ -n "${FEISHU_WEBHOOK:-}" ]; then
+            MESSAGE="🎉 velotricai 入组邀请已发出
 
           GitHub 用户：@$USERNAME
+          批准人：@$ACTOR
           时间：$(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S')
-
-          查看 issue：$ISSUE_URL
-
-          ⚠️ 如果不认识此人 1-click 移除：https://github.com/orgs/velotricai/people"
-          PAYLOAD=$(jq -n --arg t "$MESSAGE" '{msg_type: "text", content: {text: $t}}')
-          curl -s -X POST -H "Content-Type: application/json" -d "$PAYLOAD" "$FEISHU_WEBHOOK" | head -200
+          查看 issue：$ISSUE_URL"
+            PAYLOAD=$(jq -n --arg t "$MESSAGE" '{msg_type: "text", content: {text: $t}}')
+            curl -sS -X POST -H "Content-Type: application/json" -d "$PAYLOAD" "$FEISHU_WEBHOOK" | head -200
+          fi
 
       - name: 邀请失败 → 飞书告警 + 评论 issue
         if: steps.invite.outputs.invited == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          FEISHU_WEBHOOK: ${{ secrets.FEISHU_NOTIFY_WEBHOOK }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
-          USERNAME: ${{ steps.who.outputs.username }}
           ERROR: ${{ steps.invite.outputs.error }}
-          ISSUE_URL: ${{ github.event.issue.html_url }}
         run: |
           gh issue comment "$ISSUE_NUMBER" \
-            --repo "${{ github.repository }}" \
-            --body "⚠️ 邀请 @$USERNAME 失败：
+            --repo "$REPO" \
+            --body "⚠️ 邀请 \`@$USERNAME\` 失败：
 
           \`\`\`
           $ERROR
@@ -164,5 +184,5 @@ jobs:
           时间：$(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S')
           查看 issue：$ISSUE_URL"
             PAYLOAD=$(jq -n --arg t "$MESSAGE" '{msg_type: "text", content: {text: $t}}')
-            curl -s -X POST -H "Content-Type: application/json" -d "$PAYLOAD" "$FEISHU_WEBHOOK" | head -200
+            curl -sS -X POST -H "Content-Type: application/json" -d "$PAYLOAD" "$FEISHU_WEBHOOK" | head -200
           fi

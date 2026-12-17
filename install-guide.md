@@ -80,15 +80,15 @@ gh repo view velotricai/velotric-skills --json name -q .name >/dev/null
 
 直接给用户一个**预填好的 issue URL**：
 
-> "我现在需要你做一件事：打开这个加入申请表单，直接点底部 **Submit Issue**。
+> "我现在需要你做一件事：打开这个加入申请表单，填上你的**中文姓名与部门**，点底部 **Submit**。
 >
-> 为什么：私有 skill 仓库只对 velotricai 组织成员开放。
+> 为什么：私有 skill 仓库只对 velotricai 组织成员开放，管理员确认是公司同事后会自动发放邀请。
 >
-> 完成标志：页面上出现一个新的 issue，或看到机器人评论。
+> 完成标志：页面上出现一个新的 issue 并看到机器人回复‘已通知平台维护者确认’（你也可以在飞书顺便提醒一声平台维护者批准）。
 >
 > https://github.com/velotricai/skills-install/issues/new?template=join-org.yml&title=%5B%E5%8A%A0%E5%85%A5%E7%94%B3%E8%AF%B7%5D
 >
-> 做完告诉我"好了"，我会继续检查。"
+> 等管理员批准、你收到邮件或 issue 显示‘已邀请’后告诉我‘好了’，我会继续检查。"
 
 用户说"好了"后，AI 等 30 秒，再检查：
 

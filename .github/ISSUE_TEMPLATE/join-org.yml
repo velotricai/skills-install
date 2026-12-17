@@ -8,14 +8,20 @@ body:
       value: |
         ## 欢迎加入 Velotric AI Skill 平台 👋
 
-        **直接点底部 Submit 即可**——机器人会自动用你当前登录的 GitHub 账号给你发邀请，不需要你填任何信息。
+        填写你的**姓名 / 部门**后点底部 **Submit** 即可——系统会自动通过飞书通知管理员确认身份。
+        管理员点一下 `approved` 标签后，机器人会自动发邀请邮件到你 GitHub 注册邮箱，点 **Accept invitation** 就完事。
 
-        提交后等约 30 秒，机器人会评论这个 issue 告诉你结果。
-        然后去你 GitHub 注册邮箱查邀请邮件，点 **Accept invitation** 就完事。
+  - type: input
+    id: real_name
+    attributes:
+      label: 你的姓名与部门（仅供管理员核对同事身份）
+      placeholder: 例如：张三 - 产品部
+    validations:
+      required: true
 
   - type: textarea
     id: purpose
     attributes:
       label: 想用 velotric skills 做什么？（可选，跳过也行）
       description: 一句话即可，让我们了解你的角色 + 给你推荐合适 skill
-      placeholder: 我做产品，想用 PRD 检查 skill / 我是工程，想分享我的 skill 给团队
+      placeholder: 我做财务，想分享/使用查询 skill
