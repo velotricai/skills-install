@@ -5,7 +5,7 @@ name: Auto-invite to velotricai org
 #   改为两段式低摩擦门禁：
 #   1. 申请人提交 [加入申请]（自动带 join-request 标签）：
 #      - 若已是组织成员 → 自动提示并关闭 issue
-#      - 若非成员 → 飞书通知管理员核对姓名，issue 回复等待确认
+#      - 若非成员 → 飞书通知平台维护者核对同事身份，issue 回复等待确认
 #   2. 管理员在 GitHub issue 上添加 `approved` 标签：
 #      - 校验打标人具备仓库 admin/maintain 权限
 #      - 自动发送 velotricai 组织邀请（加入 contributors 组）、回复 issue 并关闭、飞书通知留痕
@@ -68,10 +68,10 @@ jobs:
         run: |
           gh issue comment "$ISSUE_NUMBER" \
             --repo "$REPO" \
-            --body "⏳ 已收到 \`@$USERNAME\` 的加入申请，已通过飞书通知平台维护者确认同事身份。
+            --body "⏳ 已收到 \`@$USERNAME\` 的加入申请，已通过飞书通知平台维护者确认同事身份。请在内部飞书将你的 GitHub 用户名告知平台维护者以便快速确认。
 
           **下一步**：
-          1. 管理员在当前 issue 添加 \`approved\` 标签后，系统会自动发送邀请邮件（若着急可在飞书提醒一声维护者）
+          1. 请在内部飞书将你的 GitHub 用户名（\`@$USERNAME\`）或本 Issue 链接告知平台维护者；维护者在当前 issue 添加 \`approved\` 标签后，系统会自动发送邀请邮件
           2. 收到邮件后点 **Accept invitation**（或打开 https://github.com/orgs/velotricai/invitation 接受）
           3. 接受后回到你的 AI 说 \`好了，继续安装\`"
 
@@ -80,7 +80,8 @@ jobs:
             MESSAGE="🔔 velotricai 入组申请待确认
 
           GitHub 用户：@$USERNAME
-          申请说明：
+          提示：公开表单已启用零实名保护，请结合申请人在内部飞书发来的 GitHub 用户名核对同事身份。
+          申请内容：
           $CLEAN_BODY
 
           👉 确认是公司同事后，打开链接添加 approved 标签即自动发邀请：
@@ -175,7 +176,7 @@ jobs:
           $ERROR
           \`\`\`
 
-          已通知 @PerryChen 处理。"
+          已通知平台维护者处理。"
 
           if [ -n "${FEISHU_WEBHOOK:-}" ]; then
             MESSAGE="⚠️ velotricai 自动入组失败
