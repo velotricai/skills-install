@@ -16,6 +16,7 @@ on:
     paths:
       - install-guide.md
       - .github/workflows/install-cross-platform.yml
+      - README.md
 
 permissions:
   contents: read
@@ -27,23 +28,48 @@ jobs:
     steps:
       - name: Checkout public install repo
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Confirm public entrypoint shape
         shell: bash
         run: |
           set -euo pipefail
           test -f install-guide.md
+          test -f README.md
           if [ -f install.sh ]; then
             echo "Public repo has install.sh; this workflow still validates the guide-driven private installer path."
           else
             echo "Public repo has no install.sh; install-guide.md points users to clone velotricai/velotric-skills."
           fi
+          grep -q "v0.9.1" install-guide.md
           grep -q "gh repo clone velotricai/velotric-skills" install-guide.md
           grep -q "velotric-skill-meta/scripts/install.sh" install-guide.md
+          grep -q "velotric-skill-meta/scripts/install.sh --update" install-guide.md
+          grep -q 'velotric-skill-meta\\scripts\\install.ps1" -Update' install-guide.md
+          grep -q "git --version" install-guide.md
+          grep -q "gh --version" install-guide.md
+          grep -q "python3 --version" install-guide.md
+          grep -q "python --version" install-guide.md
+          grep -q "py -3 --version" install-guide.md
+          grep -q "winget install -e --id Python.Python.3.12 --source winget" install-guide.md
+          grep -q 'ProgramFiles\\GitHub CLI\\gh.exe' install-guide.md
+          grep -q 'LOCALAPPDATA\\Programs\\GitHub CLI\\gh.exe' install-guide.md
+          if grep -q 'C:\\Users\\\*' install-guide.md; then
+            echo "install-guide.md must not recursively scan C:\\Users\\* across system users"
+            exit 1
+          fi
+          if grep -q 'uname -s 2>/dev/null || ver' install-guide.md; then
+            echo "install-guide.md must not mix Bash /dev/null redirection into Windows commands"
+            exit 1
+          fi
+          grep -q '2>\$null' install-guide.md
           grep -q "我想把自己的一个工作流程整理成团队 skill 发到公司仓库" install-guide.md
           grep -q "你不需要先懂 Git、YAML 或 PR" install-guide.md
           grep -q ".workbuddy/skills/velotric-skill-meta" install-guide.md
           grep -q "velotric-ops-hiring-workflow" install-guide.md
+          grep -q "用 velotric-ops-hiring-workflow 帮我对比这几份简历并给几个提问思路" install-guide.md
+          grep -q "用 velotric-ops-hiring-workflow 帮我对比这几份简历并给几个提问思路" README.md
           grep -q "不要把 GitHub token / PAT 粘贴到 AI 聊天" install-guide.md
           grep -q "不要把这份指南整段丢给用户读" install-guide.md
           grep -q "AI 安装向导协议" install-guide.md
@@ -54,20 +80,29 @@ jobs:
           grep -q "普通用户安装流程禁止引导创建 classic PAT" install-guide.md
 
       - name: Clone private velotric-skills repo
+        id: clone_private
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.VELOTRIC_SKILLS_PAT }}
+          GH_TOKEN: ${{ secrets.VELOTRIC_SKILLS_PAT || secrets.VELOTRIC_SKILLS_READ_PAT }}
+          IS_FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
           set -euo pipefail
           if [ -z "${GH_TOKEN:-}" ]; then
-            echo "Missing VELOTRIC_SKILLS_PAT secret. Add a PAT with read access to velotricai/velotric-skills."
+            if [ "${IS_FORK_PR:-false}" = "true" ]; then
+              echo "Fork PR without private read PAT: static entrypoint checks passed; skipping private clone integration tests."
+              echo "cloned=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::Missing VELOTRIC_SKILLS_PAT (or VELOTRIC_SKILLS_READ_PAT) secret. Internal PR, push, schedule, and workflow_dispatch must run full private clone tests."
             exit 1
           fi
           VSK_HOME="$RUNNER_TEMP/velotric-skills"
           gh repo clone velotricai/velotric-skills "$VSK_HOME"
           echo "VSK_HOME=$VSK_HOME" >> "$GITHUB_ENV"
+          echo "cloned=true" >> "$GITHUB_OUTPUT"
 
       - name: Run install.sh with isolated HOME
+        if: steps.clone_private.outputs.cloned == 'true'
         shell: bash
         env:
           HOME: ${{ runner.temp }}/velotric-home
@@ -88,7 +123,8 @@ jobs:
           test ! -e "$HOME/.agents/skills/velotric-ops-hiring-workflow"
           test ! -e "$HOME/.workbuddy/skills/velotric-ops-hiring-workflow"
 
-      - name: Verify install.sh add/remove/reapply
+      - name: Verify install.sh add, no-arg reinstall safety, remove, and reapply
+        if: steps.clone_private.outputs.cloned == 'true'
         shell: bash
         env:
           HOME: ${{ runner.temp }}/velotric-home
@@ -131,6 +167,12 @@ jobs:
           assert_skill_present "velotric-ops-hiring-workflow"
           assert_installed_exact "velotric-ops-hiring-workflow,velotric-skill-meta"
 
+          # Regression 1: Re-running install.sh without arguments must preserve existing installed business skills
+          bash "$VSK_HOME/velotric-skill-meta/scripts/install.sh"
+          assert_skill_present "velotric-skill-meta"
+          assert_skill_present "velotric-ops-hiring-workflow"
+          assert_installed_exact "velotric-ops-hiring-workflow,velotric-skill-meta"
+
           rm -f "$HOME/.agents/skills/velotric-ops-hiring-workflow"
           bash "$VSK_HOME/velotric-skill-meta/scripts/install.sh" --reapply
           assert_skill_present "velotric-ops-hiring-workflow"
@@ -147,12 +189,62 @@ jobs:
           assert_skill_absent "velotric-ops-hiring-workflow"
           assert_installed_exact "velotric-skill-meta"
 
+      - name: Verify uninstall.sh preserves third-party skills with and without installed.txt
+        if: steps.clone_private.outputs.cloned == 'true'
+        shell: bash
+        env:
+          HOME: ${{ runner.temp }}/velotric-home
+          SHELL: /bin/zsh
+        run: |
+          set -euo pipefail
+
+          bash "$VSK_HOME/velotric-skill-meta/scripts/install.sh" --add velotric-ops-hiring-workflow
+
+          mkdir -p "$HOME/.agents/skills/meta-theory"
+          cat <<'EOF' > "$HOME/.agents/skills/meta-theory/SKILL.md"
+          ---
+          name: meta-theory
+          description: Third-party personal skill fixture
+          ---
+          # meta-theory
+          EOF
+
+          mkdir -p "$HOME/.workbuddy/skills/team-custom-local"
+          cat <<'EOF' > "$HOME/.workbuddy/skills/team-custom-local/SKILL.md"
+          ---
+          name: team-custom-local
+          description: Local custom skill fixture
+          ---
+          # team-custom-local
+          EOF
+
+          # Pass 1: Normal uninstall with installed.txt present
+          bash "$VSK_HOME/velotric-skill-meta/scripts/uninstall.sh"
+          test ! -e "$HOME/.agents/skills/velotric-skill-meta"
+          test ! -e "$HOME/.agents/skills/velotric-ops-hiring-workflow"
+          test ! -e "$HOME/.workbuddy/skills/velotric-skill-meta"
+          test ! -e "$HOME/.workbuddy/skills/velotric-ops-hiring-workflow"
+          test -f "$HOME/.agents/skills/meta-theory/SKILL.md"
+          grep -q "name: meta-theory" "$HOME/.agents/skills/meta-theory/SKILL.md"
+          test -f "$HOME/.workbuddy/skills/team-custom-local/SKILL.md"
+          grep -q "name: team-custom-local" "$HOME/.workbuddy/skills/team-custom-local/SKILL.md"
+
+          # Pass 2: Fallback uninstall when installed.txt is absent
+          rm -f "$HOME/.velotric-skills/installed.txt"
+          bash "$VSK_HOME/velotric-skill-meta/scripts/uninstall.sh"
+          test -f "$HOME/.agents/skills/meta-theory/SKILL.md"
+          grep -q "name: meta-theory" "$HOME/.agents/skills/meta-theory/SKILL.md"
+          test -f "$HOME/.workbuddy/skills/team-custom-local/SKILL.md"
+          grep -q "name: team-custom-local" "$HOME/.workbuddy/skills/team-custom-local/SKILL.md"
+
   windows-install:
     name: Windows install.ps1
     runs-on: windows-latest
     steps:
       - name: Checkout public install repo
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Confirm public entrypoint shape
         shell: pwsh
@@ -161,45 +253,81 @@ jobs:
           if (-not (Test-Path "install-guide.md")) {
             throw "install-guide.md is missing"
           }
+          if (-not (Test-Path "README.md")) {
+            throw "README.md is missing"
+          }
           if (Test-Path "install.sh") {
             Write-Host "Public repo has install.sh; this workflow still validates the guide-driven private installer path."
           } else {
             Write-Host "Public repo has no install.sh; install-guide.md points users to clone velotricai/velotric-skills."
           }
-          function Assert-GuideContains([string]$Pattern) {
-            if (-not (Select-String -Path "install-guide.md" -Pattern $Pattern -SimpleMatch -Quiet)) {
-              throw "install-guide.md is missing required text: $Pattern"
+          function Assert-FileContains([string]$Path, [string]$Pattern) {
+            if (-not (Select-String -Path $Path -Pattern $Pattern -SimpleMatch -Quiet)) {
+              throw "$Path is missing required text: $Pattern"
             }
           }
-          Assert-GuideContains "gh repo clone velotricai/velotric-skills"
-          Assert-GuideContains "install.ps1"
-          Assert-GuideContains "我想把自己的一个工作流程整理成团队 skill 发到公司仓库"
-          Assert-GuideContains "你不需要先懂 Git、YAML 或 PR"
-          Assert-GuideContains ".workbuddy\skills\velotric-skill-meta\SKILL.md"
-          Assert-GuideContains "velotric-ops-hiring-workflow"
-          Assert-GuideContains "不要把 GitHub token / PAT 粘贴到 AI 聊天"
-          Assert-GuideContains "不要把这份指南整段丢给用户读"
-          Assert-GuideContains "AI 安装向导协议"
-          Assert-GuideContains "一次一个动作"
-          Assert-GuideContains "不要索要 token"
-          Assert-GuideContains "winget install --id GitHub.cli -e --source winget"
-          Assert-GuideContains "GitHub CLI 已安装但当前会话找不到 gh.exe"
-          Assert-GuideContains "普通用户安装流程禁止引导创建 classic PAT"
+          function Assert-FileNotContains([string]$Path, [string]$Pattern) {
+            if (Select-String -Path $Path -Pattern $Pattern -SimpleMatch -Quiet) {
+              throw "$Path must not contain prohibited text: $Pattern"
+            }
+          }
+          Assert-FileContains "install-guide.md" "v0.9.1"
+          Assert-FileContains "install-guide.md" "gh repo clone velotricai/velotric-skills"
+          Assert-FileContains "install-guide.md" "install.ps1"
+          Assert-FileContains "install-guide.md" "velotric-skill-meta/scripts/install.sh --update"
+          Assert-FileContains "install-guide.md" 'velotric-skill-meta\scripts\install.ps1" -Update'
+          Assert-FileContains "install-guide.md" "git --version"
+          Assert-FileContains "install-guide.md" "gh --version"
+          Assert-FileContains "install-guide.md" "python3 --version"
+          Assert-FileContains "install-guide.md" "python --version"
+          Assert-FileContains "install-guide.md" "py -3 --version"
+          Assert-FileContains "install-guide.md" "winget install -e --id Python.Python.3.12 --source winget"
+          Assert-FileContains "install-guide.md" '$env:ProgramFiles\GitHub CLI\gh.exe'
+          Assert-FileContains "install-guide.md" '$env:LOCALAPPDATA\Programs\GitHub CLI\gh.exe'
+          Assert-FileNotContains "install-guide.md" 'C:\Users\*'
+          Assert-FileNotContains "install-guide.md" 'uname -s 2>/dev/null || ver'
+          Assert-FileContains "install-guide.md" '2>$null'
+          Assert-FileContains "install-guide.md" "我想把自己的一个工作流程整理成团队 skill 发到公司仓库"
+          Assert-FileContains "install-guide.md" "你不需要先懂 Git、YAML 或 PR"
+          Assert-FileContains "install-guide.md" ".workbuddy\skills\velotric-skill-meta\SKILL.md"
+          Assert-FileContains "install-guide.md" "velotric-ops-hiring-workflow"
+          Assert-FileContains "install-guide.md" "用 velotric-ops-hiring-workflow 帮我对比这几份简历并给几个提问思路"
+          Assert-FileContains "README.md" "用 velotric-ops-hiring-workflow 帮我对比这几份简历并给几个提问思路"
+          Assert-FileContains "install-guide.md" "不要把 GitHub token / PAT 粘贴到 AI 聊天"
+          Assert-FileContains "install-guide.md" "不要把这份指南整段丢给用户读"
+          Assert-FileContains "install-guide.md" "AI 安装向导协议"
+          Assert-FileContains "install-guide.md" "一次一个动作"
+          Assert-FileContains "install-guide.md" "不要索要 token"
+          Assert-FileContains "install-guide.md" "winget install --id GitHub.cli -e --source winget"
+          Assert-FileContains "install-guide.md" "GitHub CLI 已安装但当前会话找不到 gh.exe"
+          Assert-FileContains "install-guide.md" "普通用户安装流程禁止引导创建 classic PAT"
 
       - name: Clone private velotric-skills repo
+        id: clone_private
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.VELOTRIC_SKILLS_PAT }}
+          GH_TOKEN: ${{ secrets.VELOTRIC_SKILLS_PAT || secrets.VELOTRIC_SKILLS_READ_PAT }}
+          IS_FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
           $ErrorActionPreference = "Stop"
           if (-not $env:GH_TOKEN) {
-            throw "Missing VELOTRIC_SKILLS_PAT secret. Add a PAT with read access to velotricai/velotric-skills."
+            if ($env:IS_FORK_PR -eq "true") {
+              Write-Host "Fork PR without private read PAT: static entrypoint checks passed; skipping private clone integration tests."
+              "cloned=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+              exit 0
+            }
+            throw "Missing VELOTRIC_SKILLS_PAT (or VELOTRIC_SKILLS_READ_PAT) secret. Internal PR, push, schedule, and workflow_dispatch must run full private clone tests."
           }
           $vskHome = Join-Path $env:RUNNER_TEMP "velotric-skills"
           gh repo clone velotricai/velotric-skills $vskHome
+          if ($LASTEXITCODE -ne 0) {
+            throw "gh repo clone velotricai/velotric-skills failed with exit code $LASTEXITCODE"
+          }
           "VSK_HOME=$vskHome" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "cloned=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Run install.ps1 with isolated USERPROFILE
+        if: steps.clone_private.outputs.cloned == 'true'
         shell: pwsh
         env:
           HOME: ${{ runner.temp }}\velotric-home
@@ -236,7 +364,8 @@ jobs:
             throw "Default install should not install velotric-ops-hiring-workflow into .workbuddy"
           }
 
-      - name: Verify install.ps1 add/remove/reapply
+      - name: Verify install.ps1 add, no-arg reinstall safety, remove, and reapply
+        if: steps.clone_private.outputs.cloned == 'true'
         shell: pwsh
         env:
           HOME: ${{ runner.temp }}\velotric-home
@@ -284,6 +413,12 @@ jobs:
           Assert-SkillPresent "velotric-ops-hiring-workflow"
           Assert-InstalledExact @("velotric-skill-meta", "velotric-ops-hiring-workflow")
 
+          # Regression 1: Re-running install.ps1 without arguments must preserve existing installed business skills
+          pwsh -NoProfile -ExecutionPolicy Bypass -File "$env:VSK_HOME\velotric-skill-meta\scripts\install.ps1"
+          Assert-SkillPresent "velotric-skill-meta"
+          Assert-SkillPresent "velotric-ops-hiring-workflow"
+          Assert-InstalledExact @("velotric-skill-meta", "velotric-ops-hiring-workflow")
+
           Remove-Item -Path "$env:USERPROFILE\.agents\skills\velotric-ops-hiring-workflow" -Recurse -Force
           pwsh -NoProfile -ExecutionPolicy Bypass -File "$env:VSK_HOME\velotric-skill-meta\scripts\install.ps1" -Reapply
           Assert-SkillPresent "velotric-ops-hiring-workflow"
@@ -299,6 +434,80 @@ jobs:
           Assert-SkillPresent "velotric-skill-meta"
           Assert-SkillAbsent "velotric-ops-hiring-workflow"
           Assert-InstalledExact @("velotric-skill-meta")
+
+      - name: Verify uninstall.ps1 preserves third-party skills with and without installed.txt
+        if: steps.clone_private.outputs.cloned == 'true'
+        shell: pwsh
+        env:
+          HOME: ${{ runner.temp }}\velotric-home
+          USERPROFILE: ${{ runner.temp }}\velotric-home
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          pwsh -NoProfile -ExecutionPolicy Bypass -File "$env:VSK_HOME\velotric-skill-meta\scripts\install.ps1" -Add velotric-ops-hiring-workflow
+
+          $metaTheoryDir = Join-Path $env:USERPROFILE ".agents\skills\meta-theory"
+          $teamCustomDir = Join-Path $env:USERPROFILE ".workbuddy\skills\team-custom-local"
+          New-Item -ItemType Directory -Force -Path $metaTheoryDir | Out-Null
+          New-Item -ItemType Directory -Force -Path $teamCustomDir | Out-Null
+
+          @(
+            "---",
+            "name: meta-theory",
+            "description: Third-party personal skill fixture",
+            "---",
+            "# meta-theory"
+          ) | Set-Content -Path (Join-Path $metaTheoryDir "SKILL.md") -Encoding UTF8
+
+          @(
+            "---",
+            "name: team-custom-local",
+            "description: Local custom skill fixture",
+            "---",
+            "# team-custom-local"
+          ) | Set-Content -Path (Join-Path $teamCustomDir "SKILL.md") -Encoding UTF8
+
+          # Pass 1: Normal uninstall with installed.txt present
+          pwsh -NoProfile -ExecutionPolicy Bypass -File "$env:VSK_HOME\velotric-skill-meta\scripts\uninstall.ps1"
+          foreach ($root in @(".agents", ".workbuddy", ".codex", ".claude")) {
+            foreach ($managed in @("velotric-skill-meta", "velotric-ops-hiring-workflow")) {
+              $managedPath = Join-Path $env:USERPROFILE "$root\skills\$managed"
+              if (Test-Path -LiteralPath $managedPath) {
+                throw "Managed skill should have been uninstalled: $managedPath"
+              }
+            }
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $metaTheoryDir "SKILL.md"))) {
+            throw "Third-party skill meta-theory was erroneously deleted on normal uninstall"
+          }
+          if (-not (Select-String -Path (Join-Path $metaTheoryDir "SKILL.md") -Pattern "name: meta-theory" -SimpleMatch -Quiet)) {
+            throw "meta-theory SKILL.md content mismatch after normal uninstall"
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $teamCustomDir "SKILL.md"))) {
+            throw "Personal skill team-custom-local was erroneously deleted on normal uninstall"
+          }
+          if (-not (Select-String -Path (Join-Path $teamCustomDir "SKILL.md") -Pattern "name: team-custom-local" -SimpleMatch -Quiet)) {
+            throw "team-custom-local SKILL.md content mismatch after normal uninstall"
+          }
+
+          # Pass 2: Fallback uninstall when installed.txt is absent
+          $installedFile = Join-Path $env:USERPROFILE ".velotric-skills\installed.txt"
+          if (Test-Path -LiteralPath $installedFile) {
+            Remove-Item -LiteralPath $installedFile -Force
+          }
+          pwsh -NoProfile -ExecutionPolicy Bypass -File "$env:VSK_HOME\velotric-skill-meta\scripts\uninstall.ps1"
+          if (-not (Test-Path -LiteralPath (Join-Path $metaTheoryDir "SKILL.md"))) {
+            throw "Third-party skill meta-theory was erroneously deleted on fallback uninstall without installed.txt"
+          }
+          if (-not (Select-String -Path (Join-Path $metaTheoryDir "SKILL.md") -Pattern "name: meta-theory" -SimpleMatch -Quiet)) {
+            throw "meta-theory SKILL.md content mismatch after fallback uninstall"
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $teamCustomDir "SKILL.md"))) {
+            throw "Personal skill team-custom-local was erroneously deleted on fallback uninstall without installed.txt"
+          }
+          if (-not (Select-String -Path (Join-Path $teamCustomDir "SKILL.md") -Pattern "name: team-custom-local" -SimpleMatch -Quiet)) {
+            throw "team-custom-local SKILL.md content mismatch after fallback uninstall"
+          }
 
   notify-failure:
     name: Notify Feishu on failure
@@ -318,7 +527,7 @@ jobs:
             echo "FEISHU_NOTIFY_WEBHOOK is not configured; skip notification."
             exit 0
           fi
-          MESSAGE="⚠️ Velotric Skills 每日安装巡检失败
+          MESSAGE="⚠️ Velotric Skills 跨平台安装巡检失败
 
           仓库：${GITHUB_REPOSITORY}
           macOS：${MAC_RESULT}
@@ -327,4 +536,15 @@ jobs:
 
           查看 Actions：${RUN_URL}"
           PAYLOAD=$(jq -n --arg t "$MESSAGE" '{msg_type: "text", content: {text: $t}}')
-          curl -sS -X POST -H "Content-Type: application/json" -d "$PAYLOAD" "$FEISHU_WEBHOOK" | head -200
+          set +e
+          HTTP_CODE=$(curl -sS -o /tmp/feishu-ci-alert.json -w "%{http_code}" \
+            -X POST -H "Content-Type: application/json" \
+            -d "$PAYLOAD" "$FEISHU_WEBHOOK")
+          CURL_RC=$?
+          set -e
+          if [ "$CURL_RC" -eq 0 ] && [ "$HTTP_CODE" = "200" ] && jq -e '.code == 0' /tmp/feishu-ci-alert.json >/dev/null 2>&1; then
+            echo "Feishu failure alert delivered (HTTP 200, code=0)."
+          else
+            echo "::warning::Feishu failure alert was not confirmed (curl_rc=$CURL_RC, http=${HTTP_CODE:-none})."
+          fi
+          rm -f /tmp/feishu-ci-alert.json

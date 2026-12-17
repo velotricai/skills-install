@@ -1,6 +1,6 @@
-# Velotric Skills 安装指南（v0.9.0）
+# Velotric Skills 安装指南（v0.9.1）
 
-以下步骤面向 AI Agent。macOS 是主支持路径；Windows 10/11 提供 PowerShell 安装路径，自动同步到 Codex / WorkBuddy / Claude Code 的 skill 加载目录。
+以下步骤面向 AI Agent。macOS 是主支持路径；Windows 10/11 提供原生 PowerShell 安装路径，自动同步到 Codex / WorkBuddy / Claude Code 的 skill 加载目录。
 
 > ⚠️ AI 注意：每一步开始前**用一句话告诉用户在做什么、为什么、还有多久**，不要闷头跑命令。这是建立信任的关键。
 
@@ -44,15 +44,25 @@ AI 必须按"一次一个动作"推进，不要让用户自己理解全流程。
 
 ## 第 -1 步：先识别操作系统
 
-AI 先判断用户机器是 macOS / Windows / Linux，再走对应分支。不要在 Windows 上跑 Homebrew / xcode-select / `.zshrc` 命令。
+AI 先根据自身宿主环境判断用户机器是 macOS / Windows / Linux，再严格走对应平台的原生命令分支。**严禁**在 Windows PowerShell 中执行含 `/dev/null`、`|| true`、Homebrew、`xcode-select` 或 `.zshrc` 的 Bash 语法。
+
+如需命令确认：
+
+**macOS / Linux（Bash / Zsh）**：
 
 ```bash
-uname -s 2>/dev/null || ver
+uname -s
+```
+
+**Windows（PowerShell）**：
+
+```powershell
+[System.Environment]::OSVersion.Platform
 ```
 
 - `Darwin` → 走 macOS 分支
-- `MINGW*` / `MSYS*` / `CYGWIN*` / `Windows` → 走 Windows PowerShell 分支
-- `Linux` → 可试 macOS/Linux bash 分支，但先提醒“实验性”
+- `Win32NT`（或宿主标识 Windows）→ 走 Windows PowerShell 分支
+- `Linux` → 可试 macOS/Linux bash 分支，但先提醒"实验性"
 
 ---
 
@@ -62,21 +72,41 @@ uname -s 2>/dev/null || ver
 
 > "你需要能访问 velotricai 的私有 skill 仓库才能装公司 skill。我先帮你检查并申请——只要 30 秒。"
 
-```bash
-# 拿当前 gh 登录用户的 username
-USERNAME=$(gh api /user -q .login 2>/dev/null || true)
-```
+按平台获取当前 GitHub CLI 登录用户名：
 
-**情况 A：USERNAME 拿到了 + 已有私有仓库访问权**
-
-优先检查私有仓库是否可读，不要为了"组织成员检查"额外刷新 GitHub scope。真实安装需要的是 `velotricai/velotric-skills` 访问权；如果这里可读，就直接跳到第 1 步。
+**macOS（Bash / Zsh）**：
 
 ```bash
-gh repo view velotricai/velotric-skills --json name -q .name >/dev/null
+USERNAME=$(gh api /user --jq .login 2>/dev/null || true)
+echo "${USERNAME:-}"
 ```
+
+**Windows（PowerShell）**：
+
+```powershell
+$Username = if (Get-Command gh -ErrorAction SilentlyContinue) { gh api /user --jq .login 2>$null } else { $null }
+$Username
+```
+
+**情况 A：拿到了用户名 + 已有私有仓库访问权**
+
+优先检查私有仓库是否可读，不要为了"组织成员检查"额外刷新 GitHub scope。真实安装需要的是 `velotricai/velotric-skills` 访问权；如果这里可读，就直接跳到第 1 步确认基础工具链。
+
+**macOS（Bash / Zsh）**：
+
+```bash
+gh repo view velotricai/velotric-skills --json name --jq .name 2>/dev/null
+```
+
+**Windows（PowerShell）**：
+
+```powershell
+gh repo view velotricai/velotric-skills --json name --jq .name 2>$null
+```
+
 返回 `velotric-skills` → 跳到第 1 步。
 
-**情况 B：USERNAME 拿到但私有仓库不可读 → 引导用户提交申请**
+**情况 B：拿到了用户名但私有仓库不可读 → 引导用户提交申请**
 
 直接给用户一个**预填好的 issue URL**：
 
@@ -84,16 +114,24 @@ gh repo view velotricai/velotric-skills --json name -q .name >/dev/null
 >
 > 为什么：私有 skill 仓库只对 velotricai 组织成员开放，平台维护者确认是公司同事后会自动发放邀请。
 >
-> 完成标志：页面上出现一个新的 issue 并看到机器人回复‘已通知平台维护者确认’，且你已在内部飞书把 GitHub 用户名发给平台维护者。
+> 完成标志：页面上出现一个新的 issue 并看到机器人回复已收到你的加入申请，且你已在内部飞书把 GitHub 用户名或该 Issue 链接发给平台维护者。
 >
 > https://github.com/velotricai/skills-install/issues/new?template=join-org.yml&title=%5B%E5%8A%A0%E5%85%A5%E7%94%B3%E8%AF%B7%5D
 >
-> 等平台维护者批准、你收到邮件或 issue 显示‘已邀请’后告诉我‘好了’，我会继续检查。"
+> 等平台维护者批准、你收到邮件或 issue 显示'已向你发出组织邀请'后告诉我'好了'，我会继续检查。"
 
-用户说"好了"后，AI 等 30 秒，再检查：
+用户说"好了"后，AI 等 30 秒，再按平台检查：
+
+**macOS（Bash / Zsh）**：
 
 ```bash
-gh repo view velotricai/velotric-skills --json name -q .name >/dev/null
+gh repo view velotricai/velotric-skills --json name --jq .name 2>/dev/null
+```
+
+**Windows（PowerShell）**：
+
+```powershell
+gh repo view velotricai/velotric-skills --json name --jq .name 2>$null
 ```
 
 如果仍不能访问私有仓库，继续给用户一个动作：
@@ -102,36 +140,57 @@ gh repo view velotricai/velotric-skills --json name -q .name >/dev/null
 >
 > 为什么：提交申请只是发出邀请，必须接受后才有私有仓库权限。
 >
-> 完成标志：GitHub 页面显示你已加入组织。做完告诉我"好了"。"
+> 完成标志：GitHub 页面显示你已加入组织。做完告诉我'好了'。"
 
 用户说"好了"后再检查私有仓库访问权。2 分钟内仍失败，才让用户把 GitHub username 和申请 issue 链接发给平台维护者。
 
 **情况 C：用户还没登录 GitHub / 没安装 gh**
-告诉用户：
-> "你的 GitHub 账号还没准备好。我先帮你装 GitHub CLI 并登录（约 5 分钟）。"
 
-跳到第 1 步，做完再回到 0 步检查访问权。
+告诉用户：
+> "你的 GitHub 账号还没准备好。我先帮你检查并装好基础工具再登录（约 5 分钟）。"
+
+跳到第 1 步，做完第 1 步与第 2 步后再回到第 0 步检查访问权。
 
 ---
 
-## 第 1 步：环境准备
+## 第 1 步：环境准备（Git + GitHub CLI + Python 3）
+
+> 说明：除 `git` 与 `gh` 外，还需确认 `python3` / `python` 可用，确保跨平台零阻塞版本提醒脚本 `check_update.py` 能在后台正常工作。
 
 ### macOS 分支
 
-跟用户说：
-
-> "我接下来会装 GitHub CLI（gh）。装的时候**会要你输一次 macOS 登录密码**——这是 macOS 自己的安全机制，不是我要你的密码。一次性事件，再也不会要了。"
+先检查三项基础工具是否已就绪：
 
 ```bash
-which git || xcode-select --install   # macOS 自带或弹窗装 Xcode CLT
+git --version
+gh --version
+python3 --version
+```
+
+若三项全部返回版本号，且已完成第 0 步访问权确认，直接跳到第 3 步；若尚未登录 `gh`，跳到第 2 步。
+
+若有缺失，先跟用户说：
+
+> "我接下来会补齐缺失的命令行工具（如 GitHub CLI 或 Python 3）。装的时候**可能会要你输一次 macOS 登录密码**——这是 macOS 自己的安全机制，不是我要你的密码。一次性事件，再也不会要了。"
+
+```bash
+git --version >/dev/null 2>&1 || xcode-select --install   # macOS 自带或弹窗装 Xcode CLT（含 git 与 python3）
 BREW="$(command -v brew || true)"
-if [ -z "$BREW" ]; then
-  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-  BREW="$(command -v brew || true)"
-  [ -z "$BREW" ] && [ -x /opt/homebrew/bin/brew ] && BREW=/opt/homebrew/bin/brew
-  [ -z "$BREW" ] && [ -x /usr/local/bin/brew ] && BREW=/usr/local/bin/brew
+[ -z "$BREW" ] && [ -x /opt/homebrew/bin/brew ] && BREW=/opt/homebrew/bin/brew
+[ -z "$BREW" ] && [ -x /usr/local/bin/brew ] && BREW=/usr/local/bin/brew
+if ! command -v gh >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+  if [ -z "$BREW" ]; then
+    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+    BREW="$(command -v brew || true)"
+    [ -z "$BREW" ] && [ -x /opt/homebrew/bin/brew ] && BREW=/opt/homebrew/bin/brew
+    [ -z "$BREW" ] && [ -x /usr/local/bin/brew ] && BREW=/usr/local/bin/brew
+  fi
+  command -v gh >/dev/null 2>&1 || "$BREW" install gh
+  command -v python3 >/dev/null 2>&1 || "$BREW" install python
 fi
-which gh || "$BREW" install gh
+git --version
+gh --version
+python3 --version
 ```
 
 ⚠️ 用户配合点：
@@ -164,35 +223,59 @@ command -v brew || test -x /opt/homebrew/bin/brew || test -x /usr/local/bin/brew
 
 跟用户说：
 
-> "我接下来会检查 Windows 上有没有 Git 和 GitHub CLI。如果没有，我会用 winget 安装。Windows 可能会弹一次安装确认或 UAC 授权。"
+> "我接下来会检查 Windows 上有没有 Git、GitHub CLI 和 Python 3。如果没有，我会用 winget 安装。Windows 可能会弹一次安装确认或 UAC 授权。"
 
-在 PowerShell 里执行：
+在 PowerShell 里独立检查三项基础工具（注意 Windows 未装 Python 时 `python` 可能指向 Microsoft Store 占位符，因此需确认真实输出 `Python 3.`，或回退检查 `py -3 --version`）：
 
 ```powershell
 git --version
 gh --version
+$PythonOk = $false
+if (Get-Command python -ErrorAction SilentlyContinue) {
+  $pyOut = try { & python --version 2>&1 } catch { "" }
+  if ("$pyOut" -match "^Python 3\.") {
+    $pyOut
+    $PythonOk = $true
+  }
+}
+if (-not $PythonOk -and (Get-Command py -ErrorAction SilentlyContinue)) {
+  $pyOut = try { & py -3 --version 2>&1 } catch { "" }
+  if ("$pyOut" -match "^Python 3\.") {
+    $pyOut
+    $PythonOk = $true
+  }
+}
+if (-not $PythonOk) {
+  Write-Host "Python 3 未安装（将通过 winget 安装，供 check_update.py 版本提醒使用）"
+}
 ```
 
-如果缺失：
+按实际缺失项使用 `winget` 补齐：
 
 ```powershell
-winget install --id Git.Git -e
+# 缺失 Git 时：
+winget install --id Git.Git -e --source winget
+
+# 缺失 GitHub CLI 时：
 winget install --id GitHub.cli -e
-```
-
-如果 `winget install --id GitHub.cli -e` 因为 `msstore` 源证书、网络或商店源问题失败，不要让用户自己排查，直接改用 winget 官方源：
-
-```powershell
+# 若因 msstore 源证书、网络或商店源报错，不要让用户自己排查，直接改用 winget 官方源：
 winget install --id GitHub.cli -e --source winget
+
+# 缺失 Python 3 时（确保跨平台零阻塞更新提醒 check_update.py 在 Windows 上也能运行）：
+winget install -e --id Python.Python.3.12 --source winget
 ```
 
-如果安装完成后当前 PowerShell 仍提示 `gh` 找不到，通常只是 PATH 没刷新。AI 先自动查找常见路径，不要要求用户重启电脑：
+如果安装完成后当前 PowerShell 仍提示 `gh` 找不到，通常只是当前会话 PATH 没刷新。AI 只在**当前机器标准可信安装路径**中定位 `gh.exe`（**严禁**递归扫描其他系统用户目录），不要要求用户重启电脑：
 
 ```powershell
 $GhPath = (Get-Command gh.exe -ErrorAction SilentlyContinue).Source
 if (-not $GhPath) {
-  $GhPath = Get-ChildItem 'C:\Program Files','C:\Users\*\AppData\Local\Programs' -Recurse -Filter gh.exe -ErrorAction SilentlyContinue |
-    Select-Object -First 1 -ExpandProperty FullName
+  $TrustedGhCandidates = @(
+    "$env:ProgramFiles\GitHub CLI\gh.exe",
+    "${env:ProgramFiles(x86)}\GitHub CLI\gh.exe",
+    "$env:LOCALAPPDATA\Programs\GitHub CLI\gh.exe"
+  )
+  $GhPath = $TrustedGhCandidates | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
 }
 if (-not $GhPath) { throw "GitHub CLI 已安装但当前会话找不到 gh.exe，请打开新 PowerShell 后重试。" }
 & $GhPath --version
@@ -202,18 +285,20 @@ if (-not $GhPath) { throw "GitHub CLI 已安装但当前会话找不到 gh.exe�
 
 ⚠️ 用户配合点：
 - Windows 可能弹出安装确认 / UAC 授权
-- 如果没有 winget，让用户先从官网安装 Git for Windows 和 GitHub CLI，再继续
+- 如果系统没有 `winget`，让用户先从官网安装 Git for Windows、GitHub CLI 与 Python 3.12，再继续
 
 ---
 
 ## 第 2 步：GitHub 认证（HTTPS 默认）
 
-### macOS / Windows 通用
+若第 0 步已确认 `gh` 登录有效且能访问私有仓，可跳过本步直接去第 3 步。
+
+### 登录命令（macOS / Windows PowerShell 相同）
 
 ```bash
-# v0.8 改进：默认走 HTTPS（避免 SSH 22 端口屏蔽问题，国内网络更稳）
+# 默认走 HTTPS（避免 SSH 22 端口屏蔽问题，国内网络更稳）
 gh auth login --git-protocol https --web
-gh auth setup-git    # 让 git 用 gh 的 token 做 push/pull
+gh auth setup-git
 ```
 
 跟用户说：
@@ -230,12 +315,22 @@ gh auth setup-git    # 让 git 用 gh 的 token 做 push/pull
 
 如果用户已经把 token 发进聊天或文档，立刻停止继续使用该 token，并让用户去 GitHub 撤销后重新授权。
 
-用户说"好了"后，AI 必须验证：
+用户说"好了"后，AI 必须按平台分别验证：
+
+**macOS（Bash / Zsh）**：
 
 ```bash
 gh auth status
-gh api /user -q .login
-gh repo view velotricai/velotric-skills --json name -q .name >/dev/null || true
+gh api /user --jq .login
+gh repo view velotricai/velotric-skills --json name --jq .name 2>/dev/null || true
+```
+
+**Windows（PowerShell）**：
+
+```powershell
+gh auth status
+gh api /user --jq .login
+gh repo view velotricai/velotric-skills --json name --jq .name 2>$null
 ```
 
 如果浏览器授权没有回传，不要让用户生成 token。只给一个动作：
@@ -244,11 +339,13 @@ gh repo view velotricai/velotric-skills --json name -q .name >/dev/null || true
 
 如果 `gh auth login --web` 输出 device code 但浏览器没有自动打开，AI 可以主动打开设备授权页：
 
+**macOS**：
+
 ```bash
 open https://github.com/login/device
 ```
 
-Windows PowerShell：
+**Windows PowerShell**：
 
 ```powershell
 Start-Process "https://github.com/login/device"
@@ -262,30 +359,33 @@ Start-Process "https://github.com/login/device"
 2. 仍失败时，让用户把 GitHub username 发给平台维护者，由维护者协助完成登录或现场处理。
 3. 普通用户安装流程禁止引导创建 classic PAT；PAT 只允许平台维护者在受控环境里使用，且不得进入聊天记录。
 
-登录后不要为了 `gh api /orgs/velotricai/members/$USERNAME` 额外触发第二次 GitHub scope 授权。若私有仓库不可读，走第 0 步申请/邀请流程。
+登录后不要为了组织成员检查额外触发第二次 GitHub scope 授权。若 `gh repo view velotricai/velotric-skills` 不可读，回到第 0 步走申请/邀请流程。
 
 ---
 
-## 第 3 步：Clone 仓库 + 安装
+## 第 3 步：克隆并运行安装脚本（区分首次克隆与已有仓库更新）
+
+> ⚠️ **保留已装业务 Skill 原则**：若本地 `~/velotric-skills`（Windows 为 `$HOME\velotric-skills`）已经存在，**直接运行 `--update` / `-Update`**，在拉取最新代码的同时完整保留用户已选装的所有业务 Skill，不要手工 `git pull` 后再跑重置动作。
 
 ### macOS 分支
 
 ```bash
 # 默认装到 ~/velotric-skills（不问用户，避免增加心智成本）
 if [ -d ~/velotric-skills/.git ]; then
-  git -C ~/velotric-skills pull --ff-only origin main
+  # 已有本地仓库：保留用户已选装的所有业务 Skill 并同步最新代码
+  bash ~/velotric-skills/velotric-skill-meta/scripts/install.sh --update
 else
   if [ -e ~/velotric-skills ]; then
     mv ~/velotric-skills ~/velotric-skills.velotric-bak.$(date +%Y%m%d-%H%M%S)
   fi
   gh repo clone velotricai/velotric-skills ~/velotric-skills
+  bash ~/velotric-skills/velotric-skill-meta/scripts/install.sh
 fi
-bash ~/velotric-skills/velotric-skill-meta/scripts/install.sh
 ```
 
-`install.sh` 默认只装 **velotric-skill-meta**。业务 skill 按需安装，避免新同事一上来装一堆暂时用不到的东西。
+首次安装时，`install.sh` 默认只装 **velotric-skill-meta**。业务 skill 按需安装，避免新同事一上来装一堆暂时用不到的东西；若本地此前已有安装清单，重跑安装也会保留既有业务 skill。
 
-如果用户当前就是招聘 / HR 场景，继续执行：
+如果用户当前需要参与招聘、看简历或做面试准备（各部门业务面试官与 HR 通用），继续执行：
 
 ```bash
 bash ~/velotric-skills/velotric-skill-meta/scripts/install.sh --add velotric-ops-hiring-workflow
@@ -293,28 +393,36 @@ bash ~/velotric-skills/velotric-skill-meta/scripts/install.sh --add velotric-ops
 
 ### Windows PowerShell 分支
 
+若本地 `$HOME\velotric-skills` 已存在，直接运行 `& "$HOME\velotric-skills\velotric-skill-meta\scripts\install.ps1" -Update`（若自定义了 `VELOTRIC_SKILLS_HOME` 则沿用该路径）：
+
 ```powershell
-$DefaultHome = if ($env:VELOTRIC_SKILLS_HOME) { $env:VELOTRIC_SKILLS_HOME } else { Join-Path $env:USERPROFILE "velotric-skills" }
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+$DefaultHome = if ($env:VELOTRIC_SKILLS_HOME) { $env:VELOTRIC_SKILLS_HOME } else { "$HOME\velotric-skills" }
 if (Test-Path (Join-Path $DefaultHome ".git")) {
-  git -C $DefaultHome pull --ff-only origin main
+  # 已有本地仓库：保留用户已选装的所有业务 Skill 并同步最新代码
+  if (-not $env:VELOTRIC_SKILLS_HOME) {
+    & "$HOME\velotric-skills\velotric-skill-meta\scripts\install.ps1" -Update
+  } else {
+    & "$DefaultHome\velotric-skill-meta\scripts\install.ps1" -Update
+  }
 } else {
   if (Test-Path $DefaultHome) {
     Move-Item -Path $DefaultHome -Destination "$DefaultHome.velotric-bak.$(Get-Date -Format 'yyyyMMdd-HHmmss')" -Force
   }
   gh repo clone velotricai/velotric-skills $DefaultHome
+  & "$DefaultHome\velotric-skill-meta\scripts\install.ps1"
 }
-powershell -ExecutionPolicy Bypass -File "$DefaultHome\velotric-skill-meta\scripts\install.ps1"
 ```
 
-`install.ps1` 默认只装 **velotric-skill-meta**，并注册 PowerShell profile 函数：`vsk-update` / `vsk-list` / `vsk-add` / `vsk-remove`。
+首次安装时，`install.ps1` 默认只装 **velotric-skill-meta**，并注册 PowerShell profile 函数：`vsk-update` / `vsk-list` / `vsk-add` / `vsk-remove` / `vsk-status`。
 
-如果用户当前就是招聘 / HR 场景，继续执行：
+如果用户当前需要参与招聘、看简历或做面试准备（各部门业务面试官与 HR 通用），继续执行：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File "$DefaultHome\velotric-skill-meta\scripts\install.ps1" -Add velotric-ops-hiring-workflow
+& "$DefaultHome\velotric-skill-meta\scripts\install.ps1" -Add velotric-ops-hiring-workflow
 ```
 
-> ⚠️ **Junction 失败回退提示**：如果 install 输出 `junction failed, falling back to copy`（多发生在无管理员权限或跨卷场景），后续 `vsk-update` 拉到的更新**不会**自动反映到 skill 加载目录——必须重新跑 `install.ps1` 才能生效。建议解决方法：以管理员身份运行 PowerShell 重装一次，让 Junction 创建成功，之后 `vsk-update` 就是即时生效。
+> ℹ️ **Junction 与副本回退说明**：Windows 安装优先创建目录 Junction（仓库更新即时反映到宿主目录）；若无权限或跨卷输出 `junction failed, falling back to copy`，安装器会自动回退为独立副本。副本模式下无需管理员重装——后续运行 `vsk-update`、`& "$HOME\velotric-skills\velotric-skill-meta\scripts\install.ps1" -Update`，或直接对 AI 说"更新一下公司 skill"，都会自动拉取最新代码并同步刷新各宿主目录中的副本。
 
 ---
 
@@ -326,16 +434,18 @@ powershell -ExecutionPolicy Bypass -File "$DefaultHome\velotric-skill-meta\scrip
 ls -la ~/velotric-skills/.git >/dev/null && echo "✓ 仓库已就位"
 ls ~/.agents/skills/velotric-skill-meta >/dev/null && echo "✓ velotric-skill-meta 已链接 (.agents)"
 ls ~/.workbuddy/skills/velotric-skill-meta >/dev/null && echo "✓ velotric-skill-meta 已链接 (.workbuddy)"
+python3 --version && echo "✓ Python 3 已就绪（支持后台更新提醒）"
 test -e ~/.agents/skills/velotric-ops-hiring-workflow && echo "✓ velotric-ops-hiring-workflow 已链接（如果你选择安装招聘 skill）" || true
 ```
 
 ### Windows PowerShell 分支
 
 ```powershell
+$DefaultHome = if ($env:VELOTRIC_SKILLS_HOME) { $env:VELOTRIC_SKILLS_HOME } else { "$HOME\velotric-skills" }
 Test-Path "$DefaultHome\.git"
 Test-Path "$env:USERPROFILE\.agents\skills\velotric-skill-meta\SKILL.md"
 Test-Path "$env:USERPROFILE\.workbuddy\skills\velotric-skill-meta\SKILL.md"
-if (Test-Path "$env:USERPROFILE\.agents\skills\velotric-ops-hiring-workflow\SKILL.md") { "✓ velotric-ops-hiring-workflow 已链接（如果你选择安装招聘 skill）" }
+if (Test-Path "$env:USERPROFILE\.agents\skills\velotric-ops-hiring-workflow\SKILL.md") { "✓ velotric-ops-hiring-workflow 已安装（如果你选择安装招聘 skill）" }
 Get-Content "$env:USERPROFILE\.velotric-skills\installed.txt"
 ```
 
@@ -375,8 +485,8 @@ Get-Content "$env:USERPROFILE\.velotric-skills\installed.txt"
 >
 > 预期结果：AI 应该先说明现在默认只装了 `velotric-skill-meta`，然后告诉你可以把本地文件夹、截图、文档或一段流程说明交给它；AI 会帮你整理成 `SKILL.md`、补版本和 owner、跑脱敏审计并开 PR。你不需要先懂 Git、YAML 或 PR。"
 
-如果用户是招聘 / HR 场景，让他试这个：
-> "用 velotric-ops-hiring-workflow 帮我初始化一个岗位：[岗位名 + 简单背景]"
+如果用户偶尔需要参与面试、看简历或做招聘评估（各部门业务面试官与 HR 均可使用），让他试这个：
+> "用 velotric-ops-hiring-workflow 帮我对比这几份简历并给几个提问思路"
 
 ---
 
@@ -386,23 +496,25 @@ Get-Content "$env:USERPROFILE\.velotric-skills\installed.txt"
 |---|---|
 | 2 分钟内没收到 GitHub 邀请 | 在内部飞书联系平台维护者，提供你的 GitHub username 和申请 issue 链接 |
 | `gh: command not found` | macOS 检查 Homebrew；Windows 用 `winget install --id GitHub.cli -e` |
+| Windows 未安装 Python 3 | 运行 `winget install -e --id Python.Python.3.12 --source winget`，确保 `check_update.py` 版本提醒可用 |
 | Homebrew 只创建了 `/opt/homebrew` 但没有 `bin/brew` | 安装窗口提前中断；重新用 Terminal.app 跑安装，等回到提示符后再验证 |
 | Windows 安装 gh 时 msstore 源报错 | 改用 `winget install --id GitHub.cli -e --source winget` |
-| Windows 安装 gh 后当前窗口仍找不到 | 自动查找 `C:\Program Files\GitHub CLI\gh.exe`，或打开新 PowerShell |
+| Windows 安装 gh 后当前窗口仍找不到 | 仅在标准可信安装路径（`$env:ProgramFiles\GitHub CLI\gh.exe`、`${env:ProgramFiles(x86)}\GitHub CLI\gh.exe`、`$env:LOCALAPPDATA\Programs\GitHub CLI\gh.exe`）查找，或打开新 PowerShell |
 | `gh auth login` 浏览器没弹 | 打开 `https://github.com/login/device`，复制命令输出的当前 8 位 device code；旧 code 失效就重新生成 |
 | GitHub 登录后又要求补 scope | 不为组织成员检查补 scope；改用 `gh repo view velotricai/velotric-skills` 判断私有仓库访问权 |
 | `github.com/login/device/code` 网络超时 | 换网络/热点后重试；仍失败时找平台维护者，不走普通用户 PAT 路径 |
 | 用户把 GitHub token 发进聊天 | 立即去 GitHub 撤销该 token；重新用 `gh auth login --git-protocol https --web` 登录，不要在聊天里传 token |
 | Codex / WorkBuddy / Claude Code 收不到 skill | 关掉 AI 窗口（macOS 按 Cmd+Q，Windows 关闭窗口）重开，让它重新加载 skill |
 | Windows 上 `vsk-list` 不存在 | 开新 PowerShell，或运行 `. $PROFILE` |
-| Windows 上链接失败 | `install.ps1` 会自动从 Junction fallback 到复制；仍失败时检查用户目录权限 |
-| 装到一半报错 | 在 Terminal 跑 `vsk-status` 一行命令，把输出发给平台维护者 |
+| Windows 上链接失败回退为副本 | `install.ps1` 自动回退为复制；后续运行 `-Update`、`vsk-update` 或对 AI 说"更新一下公司 skill"会自动同步刷新副本 |
+| 重复执行安装指南担心覆盖已选装 skill | 已有仓库直接运行 `install.sh --update` / `install.ps1 -Update`，保留 `installed.txt` 中所有已选装业务 skill |
+| 装到一半报错 | 在终端 / PowerShell 跑 `vsk-status` 一行命令，把输出发给平台维护者 |
 
 完整诊断：跟你的 AI 说"刚才报错了"，velotric-skill-meta 的 J 分支会引导。
 
 ---
 
-**版本**：v0.9.0
+**版本**：v0.9.1
 **更新**：2026-12-17
 **仓库**：https://github.com/velotricai/velotric-skills（私有，需 org 成员资格）
 **维护**：@velotricai/platform-maintainers

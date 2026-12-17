@@ -1,41 +1,46 @@
 name: Auto-invite to velotricai org
 
-# v0.9 安全加固（2026-12-17）：
-#   公开仓库严禁对未确认身份的外部账号直接发放私有组织（含 contributors 写权限）邀请。
-#   改为两段式低摩擦门禁：
-#   1. 申请人提交 [加入申请]（自动带 join-request 标签）：
-#      - 若已是组织成员 → 自动提示并关闭 issue
-#      - 若非成员 → 飞书通知平台维护者核对同事身份，issue 回复等待确认
-#   2. 管理员在 GitHub issue 上添加 `approved` 标签：
-#      - 校验打标人具备仓库 admin/maintain 权限
-#      - 自动发送 velotricai 组织邀请（加入 contributors 组）、回复 issue 并关闭、飞书通知留痕
+# v0.9.1 安全与隐私加固（2026-12-17）：
+#   1. 触发门禁收紧：仅处理带 join-request 标签的 Issue（opened 初始化提示与通知；
+#      labeled 且新增标签为 approved 时校验维护者权限并发放邀请；移除 reopened 自动重入）。
+#   2. 成员检查区分 HTTP 204（已是成员）/ 404（明确非成员）/ 其他异常（失败告警并 exit 1）。
+#   3. 权限校验同时读取 .role_name 与 .user.permissions，避免 GitHub API 将 maintain 折叠为 write。
+#   4. 邀请返回非零（含 422）时必须回查有效 pending invitation 或成员状态，杜绝假成功关单。
+#   5. 公开隐私硬化：飞书通知仅发送 Issue 编号、GitHub 用户名（及批准人）和链接，不转发 Issue 正文；
+#      飞书回执校验 HTTP 200 且 JSON .code == 0 后才声称已通知；公开评论不回显原始 API 错误堆栈。
 
 on:
   issues:
-    types: [labeled, reopened]
+    types: [opened, labeled]
 
 permissions:
   issues: write
   contents: read
 
+concurrency:
+  group: auto-invite-issue-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
 jobs:
   handle-join-request:
     if: >-
-      github.event.label.name == 'approved' ||
-      github.event.label.name == 'join-request' ||
-      (github.event.action == 'reopened' && contains(github.event.issue.labels.*.name, 'join-request'))
+      contains(github.event.issue.labels.*.name, 'join-request') &&
+      (
+        github.event.action == 'opened' ||
+        (github.event.action == 'labeled' && github.event.label.name == 'approved')
+      )
     runs-on: ubuntu-latest
     env:
       FEISHU_WEBHOOK: ${{ secrets.FEISHU_NOTIFY_WEBHOOK }}
       REPO: ${{ github.repository }}
       ISSUE_NUMBER: ${{ github.event.issue.number }}
       ISSUE_URL: ${{ github.event.issue.html_url }}
-      ISSUE_BODY: ${{ github.event.issue.body }}
       USERNAME: ${{ github.event.issue.user.login }}
       USER_ID: ${{ github.event.issue.user.id }}
       EVENT_ACTION: ${{ github.event.action }}
-      LABEL_NAME: ${{ github.event.label.name }}
+      LABEL_NAME: ${{ github.event.label.name || '' }}
       ACTOR: ${{ github.actor }}
+      HAS_JOIN_REQUEST_LABEL: ${{ contains(github.event.issue.labels.*.name, 'join-request') }}
       HAS_APPROVED_LABEL: ${{ contains(github.event.issue.labels.*.name, 'approved') }}
     steps:
       - name: 检查申请人是否已是 velotricai 成员
@@ -43,65 +48,178 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.ORG_INVITE_TOKEN }}
         run: |
-          if gh api "/orgs/velotricai/members/$USERNAME" --silent 2>/dev/null; then
-            echo "already_member=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "already_member=false" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+
+          send_feishu_internal_alert() {
+            local alert_text="$1"
+            if [ -z "${FEISHU_WEBHOOK:-}" ]; then
+              return 0
+            fi
+            local payload http_code curl_rc
+            payload=$(jq -n --arg t "$alert_text" '{msg_type: "text", content: {text: $t}}')
+            set +e
+            http_code=$(curl -sS -o /tmp/feishu-member-alert.json -w "%{http_code}" \
+              -X POST -H "Content-Type: application/json" \
+              -d "$payload" "$FEISHU_WEBHOOK")
+            curl_rc=$?
+            set -e
+            if [ "$curl_rc" -eq 0 ] && [ "$http_code" = "200" ] && jq -e '.code == 0' /tmp/feishu-member-alert.json >/dev/null 2>&1; then
+              echo "飞书通知已送达（成员查询异常告警）"
+            else
+              echo "::warning::飞书告警未成功送达（curl_rc=$curl_rc, http=${http_code:-none}）"
+            fi
+            rm -f /tmp/feishu-member-alert.json
+          }
+
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::Missing ORG_INVITE_TOKEN secret; cannot check velotricai org membership."
+            send_feishu_internal_alert "⚠️ velotricai 入组流程异常：ORG_INVITE_TOKEN 未配置
+          Issue 编号：#${ISSUE_NUMBER}
+          GitHub 用户：@${USERNAME}
+          Issue 链接：${ISSUE_URL}"
+            exit 1
           fi
+
+          if [[ ! "$USERNAME" =~ ^[A-Za-z0-9-]+$ ]]; then
+            echo "::error::Unexpected GitHub username format: '$USERNAME'."
+            exit 1
+          fi
+
+          set +e
+          RESP=$(gh api -i "/orgs/velotricai/members/$USERNAME" 2>/tmp/member-check.err)
+          RC=$?
+          set -e
+          HTTP_STATUS=$(printf '%s\n' "$RESP" | awk 'NR==1 && /^HTTP\// {print $2}')
+
+          if [ "$HTTP_STATUS" = "204" ]; then
+            echo "already_member=true" >> "$GITHUB_OUTPUT"
+            echo "@${USERNAME} 已是 velotricai 组织成员（HTTP 204）"
+          elif [ "$HTTP_STATUS" = "404" ]; then
+            echo "already_member=false" >> "$GITHUB_OUTPUT"
+            echo "@${USERNAME} 当前非 velotricai 组织成员（HTTP 404）"
+          else
+            ERR_DETAIL=$(cat /tmp/member-check.err 2>/dev/null || true)
+            rm -f /tmp/member-check.err
+            echo "::error::查询 @${USERNAME} 组织成员状态失败（HTTP ${HTTP_STATUS:-unknown}, exit ${RC}）：${ERR_DETAIL}"
+            send_feishu_internal_alert "⚠️ velotricai 入组流程成员检查失败（HTTP ${HTTP_STATUS:-unknown}, exit ${RC}）
+          Issue 编号：#${ISSUE_NUMBER}
+          GitHub 用户：@${USERNAME}
+          时间：$(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S')
+          Issue 链接：${ISSUE_URL}"
+            exit 1
+          fi
+          rm -f /tmp/member-check.err
 
       - name: 已是成员 → 提示并关闭
         if: steps.membership.outputs.already_member == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           gh issue comment "$ISSUE_NUMBER" \
             --repo "$REPO" \
-            --body "ℹ️ \`@$USERNAME\` 已经是 velotricai 组织成员了。直接回到 [安装指南](https://github.com/velotricai/skills-install) 继续装 skill 即可。"
+            --body "ℹ️ \`@$USERNAME\` 已经是 velotricai 组织成员，无需重复申请。直接回到 [安装指南](https://github.com/velotricai/skills-install) 继续安装 skill 即可。"
           gh issue close "$ISSUE_NUMBER" \
             --repo "$REPO" \
             --reason "completed"
 
-      - name: 新申请（未加 approved 标签）→ 回复等待确认并飞书通知管理员
-        if: steps.membership.outputs.already_member == 'false' && env.LABEL_NAME != 'approved' && env.HAS_APPROVED_LABEL != 'true'
+      - name: 新申请（opened）→ 飞书通知管理员并回复等待确认
+        if: >-
+          steps.membership.outputs.already_member == 'false' &&
+          env.EVENT_ACTION == 'opened' &&
+          env.HAS_JOIN_REQUEST_LABEL == 'true' &&
+          env.HAS_APPROVED_LABEL != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
+
+          FEISHU_DELIVERED="false"
+          if [ -n "${FEISHU_WEBHOOK:-}" ]; then
+            MESSAGE="🔔 velotricai 入组申请待确认
+
+          Issue 编号：#$ISSUE_NUMBER
+          GitHub 用户：@$USERNAME
+          时间：$(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S')
+          Issue 链接：$ISSUE_URL
+
+          👉 请结合申请人在内部飞书发来的 GitHub 用户名核对同事身份；确认后打开链接添加 approved 标签即自动发邀请。"
+            PAYLOAD=$(jq -n --arg t "$MESSAGE" '{msg_type: "text", content: {text: $t}}')
+            set +e
+            HTTP_CODE=$(curl -sS -o /tmp/feishu-resp.json -w "%{http_code}" \
+              -X POST -H "Content-Type: application/json" \
+              -d "$PAYLOAD" "$FEISHU_WEBHOOK")
+            CURL_RC=$?
+            set -e
+            if [ "$CURL_RC" -eq 0 ] && [ "$HTTP_CODE" = "200" ] && jq -e '.code == 0' /tmp/feishu-resp.json >/dev/null 2>&1; then
+              FEISHU_DELIVERED="true"
+              echo "飞书通知已送达（HTTP 200, code=0）"
+            else
+              echo "::warning::飞书通知未送达（curl_rc=${CURL_RC}, http=${HTTP_CODE:-none}）"
+            fi
+            rm -f /tmp/feishu-resp.json
+          else
+            echo "FEISHU_NOTIFY_WEBHOOK 未配置，跳过飞书通知"
+          fi
+
+          if [ "$FEISHU_DELIVERED" = "true" ]; then
+            HEADER_LINE="⏳ 已收到 \`@$USERNAME\` 的加入申请（飞书通知已送达平台维护者）。请同时将你的 GitHub 用户名或本 Issue 链接通过内部飞书发给平台维护者确认。"
+          else
+            HEADER_LINE="⏳ 已收到 \`@$USERNAME\` 的加入申请。请将你的 GitHub 用户名或本 Issue 链接通过内部飞书发给平台维护者确认。"
+          fi
+
           gh issue comment "$ISSUE_NUMBER" \
             --repo "$REPO" \
-            --body "⏳ 已收到 \`@$USERNAME\` 的加入申请，已通过飞书通知平台维护者确认同事身份。请在内部飞书将你的 GitHub 用户名告知平台维护者以便快速确认。
+            --body "$HEADER_LINE
 
           **下一步**：
-          1. 请在内部飞书将你的 GitHub 用户名（\`@$USERNAME\`）或本 Issue 链接告知平台维护者；维护者在当前 issue 添加 \`approved\` 标签后，系统会自动发送邀请邮件
+          1. 请将你的 GitHub 用户名（\`@$USERNAME\`）或本 Issue 链接通过内部飞书发给平台维护者确认；维护者在当前 Issue 添加 \`approved\` 标签后，系统会自动发送邀请邮件
           2. 收到邮件后点 **Accept invitation**（或打开 https://github.com/orgs/velotricai/invitation 接受）
           3. 接受后回到你的 AI 说 \`好了，继续安装\`"
 
-          if [ -n "${FEISHU_WEBHOOK:-}" ]; then
-            CLEAN_BODY=$(printf '%s' "$ISSUE_BODY" | head -c 400)
-            MESSAGE="🔔 velotricai 入组申请待确认
-
-          GitHub 用户：@$USERNAME
-          提示：公开表单已启用零实名保护，请结合申请人在内部飞书发来的 GitHub 用户名核对同事身份。
-          申请内容：
-          $CLEAN_BODY
-
-          👉 确认是公司同事后，打开链接添加 approved 标签即自动发邀请：
-          $ISSUE_URL"
-            PAYLOAD=$(jq -n --arg t "$MESSAGE" '{msg_type: "text", content: {text: $t}}')
-            curl -sS -X POST -H "Content-Type: application/json" -d "$PAYLOAD" "$FEISHU_WEBHOOK" | head -200
-          fi
-
       - name: 校验 approved 打标人权限
-        if: steps.membership.outputs.already_member == 'false' && (env.LABEL_NAME == 'approved' || (env.EVENT_ACTION == 'reopened' && env.HAS_APPROVED_LABEL == 'true'))
+        if: >-
+          steps.membership.outputs.already_member == 'false' &&
+          env.EVENT_ACTION == 'labeled' &&
+          env.LABEL_NAME == 'approved' &&
+          env.HAS_JOIN_REQUEST_LABEL == 'true'
         id: check_approver
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          PERM=$(gh api "/repos/$REPO/collaborators/$ACTOR/permission" -q .permission 2>/dev/null || echo "none")
-          if [ "$PERM" = "admin" ] || [ "$PERM" = "maintain" ]; then
+          set -euo pipefail
+
+          set +e
+          PERM_JSON=$(gh api "/repos/$REPO/collaborators/$ACTOR/permission" 2>/tmp/perm-check.err)
+          PERM_RC=$?
+          set -e
+          if [ "$PERM_RC" -ne 0 ] || [ -z "$PERM_JSON" ]; then
+            ERR_DETAIL=$(cat /tmp/perm-check.err 2>/dev/null || true)
+            rm -f /tmp/perm-check.err
+            echo "authorized=false" >> "$GITHUB_OUTPUT"
+            echo "::error::无法校验打标人 @${ACTOR} 的仓库权限（exit ${PERM_RC}）：${ERR_DETAIL}"
+            exit 1
+          fi
+          rm -f /tmp/perm-check.err
+
+          ROLE_NAME=$(printf '%s' "$PERM_JSON" | jq -r '.role_name // "none"')
+          LEGACY_PERM=$(printf '%s' "$PERM_JSON" | jq -r '.permission // "none"')
+          IS_AUTHORIZED=$(printf '%s' "$PERM_JSON" | jq -r '
+            if (
+              .role_name == "admin" or
+              .role_name == "maintain" or
+              .permission == "admin" or
+              (.user.permissions.admin // false) == true or
+              (.user.permissions.maintain // false) == true
+            ) then "true" else "false" end
+          ')
+
+          if [ "$IS_AUTHORIZED" = "true" ]; then
             echo "authorized=true" >> "$GITHUB_OUTPUT"
+            echo "打标人 @${ACTOR} 权限校验通过（role_name=${ROLE_NAME}, permission=${LEGACY_PERM}）"
           else
             echo "authorized=false" >> "$GITHUB_OUTPUT"
-            echo "::error::Actor @$ACTOR has permission '$PERM', not admin/maintain."
+            echo "::error::Actor @${ACTOR} has role_name='${ROLE_NAME}' (permission='${LEGACY_PERM}'); admin or maintain required."
             exit 1
           fi
 
@@ -111,27 +229,93 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.ORG_INVITE_TOKEN }}
         run: |
-          TEAM_ID=$(gh api /orgs/velotricai/teams/contributors -q .id)
+          set -euo pipefail
 
-          if gh api -X POST /orgs/velotricai/invitations \
-              -F invitee_id="$USER_ID" \
-              -F role=direct_member \
-              -F "team_ids[]=$TEAM_ID" \
-              --silent 2>/tmp/invite-err; then
+          record_invite_error() {
+            local err_msg="$1"
+            local delim
+            delim="EOF_$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+            echo "invited=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "error<<$delim"
+              printf '%s\n' "$err_msg"
+              echo "$delim"
+            } >> "$GITHUB_OUTPUT"
+          }
+
+          set +e
+          TEAM_ID=$(gh api /orgs/velotricai/teams/contributors -q .id 2>/tmp/team-err)
+          TEAM_RC=$?
+          set -e
+          if [ "$TEAM_RC" -ne 0 ] || [ -z "$TEAM_ID" ]; then
+            TEAM_ERR=$(cat /tmp/team-err 2>/dev/null || echo "Failed to query team contributors")
+            rm -f /tmp/team-err
+            echo "::error::获取 contributors 团队 ID 失败：${TEAM_ERR}"
+            record_invite_error "Failed to query /orgs/velotricai/teams/contributors (exit ${TEAM_RC}): ${TEAM_ERR}"
+            exit 0
+          fi
+          rm -f /tmp/team-err
+
+          set +e
+          gh api -X POST /orgs/velotricai/invitations \
+            -F invitee_id="$USER_ID" \
+            -F role=direct_member \
+            -F "team_ids[]=$TEAM_ID" \
+            --silent 2>/tmp/invite-err
+          POST_RC=$?
+          set -e
+
+          if [ "$POST_RC" -eq 0 ]; then
+            rm -f /tmp/invite-err
+            echo "invited=true" >> "$GITHUB_OUTPUT"
+            echo "已成功向 @$USERNAME 发送组织邀请"
+            exit 0
+          fi
+
+          ERR_CONTENT=$(cat /tmp/invite-err 2>/dev/null || echo "POST /orgs/velotricai/invitations failed with exit $POST_RC")
+          rm -f /tmp/invite-err
+
+          # 返回非零（含 422）时绝不直接当成功：必须回查有效 pending invitation 或核实是否刚成为成员
+          TARGET_LOWER=$(printf '%s' "$USERNAME" | tr '[:upper:]' '[:lower:]')
+          HAS_PENDING="false"
+
+          set +e
+          PENDING_LOGINS=$(gh api --paginate /orgs/velotricai/invitations --jq '.[] | select(.failed_at == null) | .login // empty' 2>/tmp/pending-err)
+          PENDING_RC=$?
+          set -e
+          rm -f /tmp/pending-err
+
+          if [ "$PENDING_RC" -eq 0 ] && [ -n "$PENDING_LOGINS" ]; then
+            while IFS= read -r login; do
+              [ -z "$login" ] && continue
+              login_lower=$(printf '%s' "$login" | tr '[:upper:]' '[:lower:]')
+              if [ "$login_lower" = "$TARGET_LOWER" ]; then
+                HAS_PENDING="true"
+                break
+              fi
+            done <<< "$PENDING_LOGINS"
+          fi
+
+          NOW_MEMBER="false"
+          if [ "$HAS_PENDING" != "true" ]; then
+            set +e
+            MEM_RESP=$(gh api -i "/orgs/velotricai/members/$USERNAME" 2>/dev/null)
+            set -e
+            MEM_STATUS=$(printf '%s\n' "$MEM_RESP" | awk 'NR==1 && /^HTTP\// {print $2}')
+            if [ "$MEM_STATUS" = "204" ]; then
+              NOW_MEMBER="true"
+            fi
+          fi
+
+          if [ "$HAS_PENDING" = "true" ]; then
+            echo "核实 @${USERNAME} 已存在有效 pending invitation，按幂等成功处理"
+            echo "invited=true" >> "$GITHUB_OUTPUT"
+          elif [ "$NOW_MEMBER" = "true" ]; then
+            echo "核实 @${USERNAME} 刚刚已成为组织成员（HTTP 204），按成功处理"
             echo "invited=true" >> "$GITHUB_OUTPUT"
           else
-            ERR_CONTENT=$(cat /tmp/invite-err)
-            if echo "$ERR_CONTENT" | grep -q "422"; then
-              echo "invited=true" >> "$GITHUB_OUTPUT"
-              echo "（已存在 pending invitation，视为成功）"
-            else
-              echo "invited=false" >> "$GITHUB_OUTPUT"
-              {
-                echo "error<<EOF"
-                echo "$ERR_CONTENT"
-                echo "EOF"
-              } >> "$GITHUB_OUTPUT"
-            fi
+            echo "::error::自动邀请 @${USERNAME} 失败且未查到有效 pending invitation：${ERR_CONTENT}"
+            record_invite_error "${ERR_CONTENT}"
           fi
 
       - name: 邀请成功 → 评论关闭 issue 并飞书留痕
@@ -139,14 +323,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
+
           gh issue comment "$ISSUE_NUMBER" \
             --repo "$REPO" \
-            --body "✅ 管理员已确认，已邀请 \`@$USERNAME\` 加入 velotricai 组织。
+            --body "✅ 管理员已确认，已向 \`@$USERNAME\` 发出 velotricai 组织邀请。
 
           **下一步**：
           1. 去你 GitHub 注册邮箱找标题含 \`velotricai\` 的邀请邮件
           2. 点邮件里的 **Accept invitation**（或直接打开 https://github.com/orgs/velotricai/invitation 接受）
           3. 接受后回到 [安装指南](https://github.com/velotricai/skills-install)，跟你的 AI 说 \`继续装 velotric skills\`"
+
           gh issue close "$ISSUE_NUMBER" \
             --repo "$REPO" \
             --reason "completed"
@@ -154,36 +341,71 @@ jobs:
           if [ -n "${FEISHU_WEBHOOK:-}" ]; then
             MESSAGE="🎉 velotricai 入组邀请已发出
 
+          Issue 编号：#$ISSUE_NUMBER
           GitHub 用户：@$USERNAME
           批准人：@$ACTOR
           时间：$(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S')
-          查看 issue：$ISSUE_URL"
+          Issue 链接：$ISSUE_URL"
             PAYLOAD=$(jq -n --arg t "$MESSAGE" '{msg_type: "text", content: {text: $t}}')
-            curl -sS -X POST -H "Content-Type: application/json" -d "$PAYLOAD" "$FEISHU_WEBHOOK" | head -200
+            set +e
+            HTTP_CODE=$(curl -sS -o /tmp/feishu-invite-ok.json -w "%{http_code}" \
+              -X POST -H "Content-Type: application/json" \
+              -d "$PAYLOAD" "$FEISHU_WEBHOOK")
+            CURL_RC=$?
+            set -e
+            if [ "$CURL_RC" -eq 0 ] && [ "$HTTP_CODE" = "200" ] && jq -e '.code == 0' /tmp/feishu-invite-ok.json >/dev/null 2>&1; then
+              echo "飞书通知已送达（入组邀请留痕）"
+            else
+              echo "::warning::飞书留痕通知未成功送达（curl_rc=${CURL_RC}, http=${HTTP_CODE:-none}）"
+            fi
+            rm -f /tmp/feishu-invite-ok.json
           fi
 
-      - name: 邀请失败 → 飞书告警 + 评论 issue
+      - name: 邀请失败 → 飞书内部告警 + 评论 issue
         if: steps.invite.outputs.invited == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ERROR: ${{ steps.invite.outputs.error }}
         run: |
+          set -euo pipefail
+
+          echo "::error::Invite failed for @$USERNAME on issue #$ISSUE_NUMBER: $ERROR"
+
+          FEISHU_DELIVERED="false"
+          if [ -n "${FEISHU_WEBHOOK:-}" ]; then
+            MESSAGE="⚠️ velotricai 自动入组邀请未完成
+
+          Issue 编号：#$ISSUE_NUMBER
+          申请用户：@$USERNAME
+          批准人：@$ACTOR
+          内部错误：$ERROR
+          时间：$(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S')
+          Issue 链接：$ISSUE_URL"
+            PAYLOAD=$(jq -n --arg t "$MESSAGE" '{msg_type: "text", content: {text: $t}}')
+            set +e
+            HTTP_CODE=$(curl -sS -o /tmp/feishu-invite-err.json -w "%{http_code}" \
+              -X POST -H "Content-Type: application/json" \
+              -d "$PAYLOAD" "$FEISHU_WEBHOOK")
+            CURL_RC=$?
+            set -e
+            if [ "$CURL_RC" -eq 0 ] && [ "$HTTP_CODE" = "200" ] && jq -e '.code == 0' /tmp/feishu-invite-err.json >/dev/null 2>&1; then
+              FEISHU_DELIVERED="true"
+              echo "飞书通知已送达（入组失败告警）"
+            else
+              echo "::warning::飞书失败告警未送达（curl_rc=${CURL_RC}, http=${HTTP_CODE:-none}）"
+            fi
+            rm -f /tmp/feishu-invite-err.json
+          fi
+
+          # 公开评论绝不回显原始 $ERROR API 响应堆栈，且不虚报飞书通知状态
+          if [ "$FEISHU_DELIVERED" = "true" ]; then
+            PUBLIC_MSG="⚠️ 自动发送邀请未完成，飞书告警已送达平台维护者，请联系平台维护者协助处理。"
+          else
+            PUBLIC_MSG="⚠️ 自动发送邀请未完成，请联系平台维护者协助处理（请将你的 GitHub 用户名或本 Issue 链接通过内部飞书发给平台维护者确认）。"
+          fi
+
           gh issue comment "$ISSUE_NUMBER" \
             --repo "$REPO" \
-            --body "⚠️ 邀请 \`@$USERNAME\` 失败：
+            --body "$PUBLIC_MSG"
 
-          \`\`\`
-          $ERROR
-          \`\`\`
-
-          已通知平台维护者处理。"
-
-          if [ -n "${FEISHU_WEBHOOK:-}" ]; then
-            MESSAGE="⚠️ velotricai 自动入组失败
-          申请用户：@$USERNAME
-          错误：$ERROR
-          时间：$(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S')
-          查看 issue：$ISSUE_URL"
-            PAYLOAD=$(jq -n --arg t "$MESSAGE" '{msg_type: "text", content: {text: $t}}')
-            curl -sS -X POST -H "Content-Type: application/json" -d "$PAYLOAD" "$FEISHU_WEBHOOK" | head -200
-          fi
+          exit 1

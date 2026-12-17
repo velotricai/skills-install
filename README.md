@@ -28,12 +28,12 @@ https://raw.githubusercontent.com/velotricai/skills-install/main/install-guide.m
 
 装好后，跟你的 AI 说自然语言即可：
 
-- "公司有什么 skill" — 浏览
+- "公司有什么 skill" — 浏览可用目录
+- "公司有什么 skill？我是做市场/研发/财务的，偶尔也要参与面试，推荐我装哪个" — 按岗位与跨职能场景发现 skill
+- "用 velotric-ops-hiring-workflow 帮我对比这几份简历并给几个提问思路" — 各部门面试官与 HR 通用的招聘协作 skill
 - "把我刚调顺的工作流程做成 skill 分享给团队" — 创建并发布团队 skill
-- "帮我做个 skill 看周报" — 创建
-- "用 velotric-ops-hiring-workflow 帮我筛这批简历" — 直接调用业务 skill
-- "velotric 有更新吗" — 同步新版本
-- "把我这个 skill 发给团队" — 发布到公司仓库
+- "帮我做个 skill 看周报" — 创建个人或团队 skill
+- "更新一下公司 skill" — 同步新版本并保留已选装清单
 
 ## 设计灵感
 
