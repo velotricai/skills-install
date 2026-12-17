@@ -40,8 +40,10 @@ jobs:
           fi
           grep -q "gh repo clone velotricai/velotric-skills" install-guide.md
           grep -q "velotric-skill-meta/scripts/install.sh" install-guide.md
-          grep -q "我是 Adam，下一步怎么把我的 business thinking skill 第一版发到公司仓库" install-guide.md
+          grep -q "我想把自己的一个工作流程整理成团队 skill 发到公司仓库" install-guide.md
           grep -q "你不需要先懂 Git、YAML 或 PR" install-guide.md
+          grep -q ".workbuddy/skills/velotric-skill-meta" install-guide.md
+          grep -q "velotric-ops-hiring-workflow" install-guide.md
           grep -q "不要把 GitHub token / PAT 粘贴到 AI 聊天" install-guide.md
           grep -q "不要把这份指南整段丢给用户读" install-guide.md
           grep -q "AI 安装向导协议" install-guide.md
@@ -76,13 +78,15 @@ jobs:
           bash "$VSK_HOME/velotric-skill-meta/scripts/install.sh"
 
           test -L "$HOME/.agents/skills/velotric-skill-meta"
+          test -L "$HOME/.workbuddy/skills/velotric-skill-meta"
           test -L "$HOME/.codex/skills/velotric-skill-meta"
           test -L "$HOME/.claude/skills/velotric-skill-meta"
           grep -qx "velotric-skill-meta" "$HOME/.velotric-skills/installed.txt"
 
           installed_count="$(grep -v '^#' "$HOME/.velotric-skills/installed.txt" | grep -vc '^[[:space:]]*$')"
           test "$installed_count" -eq 1
-          test ! -e "$HOME/.agents/skills/ops-hiring-workflow"
+          test ! -e "$HOME/.agents/skills/velotric-ops-hiring-workflow"
+          test ! -e "$HOME/.workbuddy/skills/velotric-ops-hiring-workflow"
 
       - name: Verify install.sh add/remove/reapply
         shell: bash
@@ -109,6 +113,7 @@ jobs:
           assert_skill_present() {
             skill="$1"
             test -e "$HOME/.agents/skills/$skill/SKILL.md"
+            test -e "$HOME/.workbuddy/skills/$skill/SKILL.md"
             test -e "$HOME/.codex/skills/$skill/SKILL.md"
             test -e "$HOME/.claude/skills/$skill/SKILL.md"
           }
@@ -116,29 +121,30 @@ jobs:
           assert_skill_absent() {
             skill="$1"
             test ! -e "$HOME/.agents/skills/$skill"
+            test ! -e "$HOME/.workbuddy/skills/$skill"
             test ! -e "$HOME/.codex/skills/$skill"
             test ! -e "$HOME/.claude/skills/$skill"
           }
 
-          bash "$VSK_HOME/velotric-skill-meta/scripts/install.sh" --add ops-hiring-workflow
+          bash "$VSK_HOME/velotric-skill-meta/scripts/install.sh" --add velotric-ops-hiring-workflow
           assert_skill_present "velotric-skill-meta"
-          assert_skill_present "ops-hiring-workflow"
-          assert_installed_exact "ops-hiring-workflow,velotric-skill-meta"
+          assert_skill_present "velotric-ops-hiring-workflow"
+          assert_installed_exact "velotric-ops-hiring-workflow,velotric-skill-meta"
 
-          rm -f "$HOME/.agents/skills/ops-hiring-workflow"
+          rm -f "$HOME/.agents/skills/velotric-ops-hiring-workflow"
           bash "$VSK_HOME/velotric-skill-meta/scripts/install.sh" --reapply
-          assert_skill_present "ops-hiring-workflow"
-          assert_installed_exact "ops-hiring-workflow,velotric-skill-meta"
+          assert_skill_present "velotric-ops-hiring-workflow"
+          assert_installed_exact "velotric-ops-hiring-workflow,velotric-skill-meta"
 
-          bash "$VSK_HOME/velotric-skill-meta/scripts/install.sh" --remove ops-hiring-workflow
-          assert_skill_absent "ops-hiring-workflow"
+          bash "$VSK_HOME/velotric-skill-meta/scripts/install.sh" --remove velotric-ops-hiring-workflow
+          assert_skill_absent "velotric-ops-hiring-workflow"
           assert_skill_present "velotric-skill-meta"
           assert_installed_exact "velotric-skill-meta"
 
           rm -f "$HOME/.agents/skills/velotric-skill-meta"
           bash "$VSK_HOME/velotric-skill-meta/scripts/install.sh" --reapply
           assert_skill_present "velotric-skill-meta"
-          assert_skill_absent "ops-hiring-workflow"
+          assert_skill_absent "velotric-ops-hiring-workflow"
           assert_installed_exact "velotric-skill-meta"
 
   windows-install:
@@ -160,18 +166,25 @@ jobs:
           } else {
             Write-Host "Public repo has no install.sh; install-guide.md points users to clone velotricai/velotric-skills."
           }
-          Select-String -Path "install-guide.md" -Pattern "gh repo clone velotricai/velotric-skills" -SimpleMatch | Out-Null
-          Select-String -Path "install-guide.md" -Pattern "install.ps1" -SimpleMatch | Out-Null
-          Select-String -Path "install-guide.md" -Pattern "我是 Adam，下一步怎么把我的 business thinking skill 第一版发到公司仓库" -SimpleMatch | Out-Null
-          Select-String -Path "install-guide.md" -Pattern "你不需要先懂 Git、YAML 或 PR" -SimpleMatch | Out-Null
-          Select-String -Path "install-guide.md" -Pattern "不要把 GitHub token / PAT 粘贴到 AI 聊天" -SimpleMatch | Out-Null
-          Select-String -Path "install-guide.md" -Pattern "不要把这份指南整段丢给用户读" -SimpleMatch | Out-Null
-          Select-String -Path "install-guide.md" -Pattern "AI 安装向导协议" -SimpleMatch | Out-Null
-          Select-String -Path "install-guide.md" -Pattern "一次一个动作" -SimpleMatch | Out-Null
-          Select-String -Path "install-guide.md" -Pattern "不要索要 token" -SimpleMatch | Out-Null
-          Select-String -Path "install-guide.md" -Pattern "winget install --id GitHub.cli -e --source winget" -SimpleMatch | Out-Null
-          Select-String -Path "install-guide.md" -Pattern "GitHub CLI 已安装但当前会话找不到 gh.exe" -SimpleMatch | Out-Null
-          Select-String -Path "install-guide.md" -Pattern "普通用户安装流程禁止引导创建 classic PAT" -SimpleMatch | Out-Null
+          function Assert-GuideContains([string]$Pattern) {
+            if (-not (Select-String -Path "install-guide.md" -Pattern $Pattern -SimpleMatch -Quiet)) {
+              throw "install-guide.md is missing required text: $Pattern"
+            }
+          }
+          Assert-GuideContains "gh repo clone velotricai/velotric-skills"
+          Assert-GuideContains "install.ps1"
+          Assert-GuideContains "我想把自己的一个工作流程整理成团队 skill 发到公司仓库"
+          Assert-GuideContains "你不需要先懂 Git、YAML 或 PR"
+          Assert-GuideContains ".workbuddy\skills\velotric-skill-meta\SKILL.md"
+          Assert-GuideContains "velotric-ops-hiring-workflow"
+          Assert-GuideContains "不要把 GitHub token / PAT 粘贴到 AI 聊天"
+          Assert-GuideContains "不要把这份指南整段丢给用户读"
+          Assert-GuideContains "AI 安装向导协议"
+          Assert-GuideContains "一次一个动作"
+          Assert-GuideContains "不要索要 token"
+          Assert-GuideContains "winget install --id GitHub.cli -e --source winget"
+          Assert-GuideContains "GitHub CLI 已安装但当前会话找不到 gh.exe"
+          Assert-GuideContains "普通用户安装流程禁止引导创建 classic PAT"
 
       - name: Clone private velotric-skills repo
         shell: pwsh
@@ -199,6 +212,9 @@ jobs:
           if (-not (Test-Path "$env:USERPROFILE\.agents\skills\velotric-skill-meta\SKILL.md")) {
             throw "velotric-skill-meta was not installed into .agents"
           }
+          if (-not (Test-Path "$env:USERPROFILE\.workbuddy\skills\velotric-skill-meta\SKILL.md")) {
+            throw "velotric-skill-meta was not installed into .workbuddy"
+          }
           if (-not (Test-Path "$env:USERPROFILE\.codex\skills\velotric-skill-meta\SKILL.md")) {
             throw "velotric-skill-meta was not installed into .codex"
           }
@@ -213,8 +229,11 @@ jobs:
           if (($installed.Count -ne 1) -or ($installed[0] -ne "velotric-skill-meta")) {
             throw "Expected only velotric-skill-meta to be installed; got: $($installed -join ', ')"
           }
-          if (Test-Path "$env:USERPROFILE\.agents\skills\ops-hiring-workflow") {
-            throw "Default install should not install ops-hiring-workflow"
+          if (Test-Path "$env:USERPROFILE\.agents\skills\velotric-ops-hiring-workflow") {
+            throw "Default install should not install velotric-ops-hiring-workflow"
+          }
+          if (Test-Path "$env:USERPROFILE\.workbuddy\skills\velotric-ops-hiring-workflow") {
+            throw "Default install should not install velotric-ops-hiring-workflow into .workbuddy"
           }
 
       - name: Verify install.ps1 add/remove/reapply
@@ -243,7 +262,7 @@ jobs:
           }
 
           function Assert-SkillPresent([string]$Skill) {
-            foreach ($root in @(".agents", ".codex", ".claude")) {
+            foreach ($root in @(".agents", ".workbuddy", ".codex", ".claude")) {
               $path = Join-Path $env:USERPROFILE "$root\skills\$Skill\SKILL.md"
               if (-not (Test-Path $path)) {
                 throw "$Skill is missing at $path"
@@ -252,7 +271,7 @@ jobs:
           }
 
           function Assert-SkillAbsent([string]$Skill) {
-            foreach ($root in @(".agents", ".codex", ".claude")) {
+            foreach ($root in @(".agents", ".workbuddy", ".codex", ".claude")) {
               $path = Join-Path $env:USERPROFILE "$root\skills\$Skill"
               if (Test-Path $path) {
                 throw "$Skill should be absent at $path"
@@ -260,25 +279,25 @@ jobs:
             }
           }
 
-          pwsh -NoProfile -ExecutionPolicy Bypass -File "$env:VSK_HOME\velotric-skill-meta\scripts\install.ps1" -Add ops-hiring-workflow
+          pwsh -NoProfile -ExecutionPolicy Bypass -File "$env:VSK_HOME\velotric-skill-meta\scripts\install.ps1" -Add velotric-ops-hiring-workflow
           Assert-SkillPresent "velotric-skill-meta"
-          Assert-SkillPresent "ops-hiring-workflow"
-          Assert-InstalledExact @("velotric-skill-meta", "ops-hiring-workflow")
+          Assert-SkillPresent "velotric-ops-hiring-workflow"
+          Assert-InstalledExact @("velotric-skill-meta", "velotric-ops-hiring-workflow")
 
-          Remove-Item -Path "$env:USERPROFILE\.agents\skills\ops-hiring-workflow" -Recurse -Force
+          Remove-Item -Path "$env:USERPROFILE\.agents\skills\velotric-ops-hiring-workflow" -Recurse -Force
           pwsh -NoProfile -ExecutionPolicy Bypass -File "$env:VSK_HOME\velotric-skill-meta\scripts\install.ps1" -Reapply
-          Assert-SkillPresent "ops-hiring-workflow"
-          Assert-InstalledExact @("velotric-skill-meta", "ops-hiring-workflow")
+          Assert-SkillPresent "velotric-ops-hiring-workflow"
+          Assert-InstalledExact @("velotric-skill-meta", "velotric-ops-hiring-workflow")
 
-          pwsh -NoProfile -ExecutionPolicy Bypass -File "$env:VSK_HOME\velotric-skill-meta\scripts\install.ps1" -Remove ops-hiring-workflow
-          Assert-SkillAbsent "ops-hiring-workflow"
+          pwsh -NoProfile -ExecutionPolicy Bypass -File "$env:VSK_HOME\velotric-skill-meta\scripts\install.ps1" -Remove velotric-ops-hiring-workflow
+          Assert-SkillAbsent "velotric-ops-hiring-workflow"
           Assert-SkillPresent "velotric-skill-meta"
           Assert-InstalledExact @("velotric-skill-meta")
 
           Remove-Item -Path "$env:USERPROFILE\.agents\skills\velotric-skill-meta" -Recurse -Force
           pwsh -NoProfile -ExecutionPolicy Bypass -File "$env:VSK_HOME\velotric-skill-meta\scripts\install.ps1" -Reapply
           Assert-SkillPresent "velotric-skill-meta"
-          Assert-SkillAbsent "ops-hiring-workflow"
+          Assert-SkillAbsent "velotric-ops-hiring-workflow"
           Assert-InstalledExact @("velotric-skill-meta")
 
   notify-failure:

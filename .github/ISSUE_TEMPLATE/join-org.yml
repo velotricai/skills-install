@@ -8,20 +8,17 @@ body:
       value: |
         ## 欢迎加入 Velotric AI Skill 平台 👋
 
-        填写你的**姓名 / 部门**后点底部 **Submit** 即可——系统会自动通过飞书通知管理员确认身份。
-        管理员点一下 `approved` 标签后，机器人会自动发邀请邮件到你 GitHub 注册邮箱，点 **Accept invitation** 就完事。
+        **公开页面零隐私说明**：本仓库对外公开，请**不要**在此页面填写姓名、部门、邮箱或任何内部信息。
 
-  - type: input
-    id: real_name
-    attributes:
-      label: 你的姓名与部门（仅供管理员核对同事身份）
-      placeholder: 例如：张三 - 产品部
-    validations:
-      required: true
+        1. 直接点底部 **Submit** 提交固定 `[加入申请]`；
+        2. 然后在公司内部飞书将你的 **GitHub 用户名**或**本 Issue 链接**发给平台维护者确认身份；
+        3. 平台维护者添加 `approved` 标签后，系统会自动发送组织邀请邮件到你 GitHub 注册邮箱，点 **Accept invitation** 即可完成加入。
 
-  - type: textarea
-    id: purpose
+  - type: checkboxes
+    id: zero_pii_notice
     attributes:
-      label: 想用 velotric skills 做什么？（可选，跳过也行）
-      description: 一句话即可，让我们了解你的角色 + 给你推荐合适 skill
-      placeholder: 我做财务，想分享/使用查询 skill
+      label: 提交确认（无需填写个人信息，可直接点底部 Submit）
+      description: 请勿在标题中填写姓名或部门；同事身份仅通过公司内部飞书核对。
+      options:
+        - label: 提交后我会在公司内部飞书将 GitHub 用户名或本 Issue 链接发给平台维护者确认身份
+          required: false

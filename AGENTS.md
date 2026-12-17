@@ -10,7 +10,7 @@ This is the public one-line entrypoint for Velotric Skills. It must remain safe 
 
 ## Review Guidelines
 
-When reviewing pull requests, prioritize issues that can break first install, leak private information, or increase perry's manual support load.
+When reviewing pull requests, prioritize issues that can break first install, leak private information, or increase maintainer support load.
 
 Flag as high priority:
 

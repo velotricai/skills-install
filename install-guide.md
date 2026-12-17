@@ -1,6 +1,6 @@
-# Velotric Skills 安装指南（v0.8.8）
+# Velotric Skills 安装指南（v0.9.0）
 
-以下步骤面向 AI Agent。macOS 是主支持路径；Windows 10/11 现在有实验性 PowerShell 路径，需要真机确认 Codex / Claude Code 的 skill 加载目录。
+以下步骤面向 AI Agent。macOS 是主支持路径；Windows 10/11 提供 PowerShell 安装路径，自动同步到 Codex / WorkBuddy / Claude Code 的 skill 加载目录。
 
 > ⚠️ AI 注意：每一步开始前**用一句话告诉用户在做什么、为什么、还有多久**，不要闷头跑命令。这是建立信任的关键。
 
@@ -38,7 +38,7 @@ AI 必须按"一次一个动作"推进，不要让用户自己理解全流程。
 | GitHub 组织邀请 | "打开邮箱，点 GitHub 邀请里的 Accept invitation。" |
 | macOS 密码 / sudo | "输入你的 Mac 登录密码，屏幕不显示字符是正常的。" |
 | Windows UAC / winget | "Windows 会弹确认框，请点允许或安装。" |
-| 重启 AI | "关闭当前 Codex / Claude Code 窗口后重新打开，让它加载 skill。" |
+| 重启 AI | "关闭当前 Codex / WorkBuddy / Claude Code 窗口后重新打开，让它加载 skill。" |
 
 如果用户说"我不知道做完没有"，AI 直接重新运行当前步骤的验证命令，不要让用户猜。
 
@@ -80,15 +80,15 @@ gh repo view velotricai/velotric-skills --json name -q .name >/dev/null
 
 直接给用户一个**预填好的 issue URL**：
 
-> "我现在需要你做一件事：打开这个加入申请表单，填上你的**中文姓名与部门**，点底部 **Submit**。
+> "我现在需要你做一件事：打开下面的加入申请页面（不要在公开页面填写姓名或部门），直接点底部 **Submit** 提交申请，然后在内部飞书把你的 **GitHub 用户名**发给平台维护者确认。
 >
-> 为什么：私有 skill 仓库只对 velotricai 组织成员开放，管理员确认是公司同事后会自动发放邀请。
+> 为什么：私有 skill 仓库只对 velotricai 组织成员开放，平台维护者确认是公司同事后会自动发放邀请。
 >
-> 完成标志：页面上出现一个新的 issue 并看到机器人回复‘已通知平台维护者确认’（你也可以在飞书顺便提醒一声平台维护者批准）。
+> 完成标志：页面上出现一个新的 issue 并看到机器人回复‘已通知平台维护者确认’，且你已在内部飞书把 GitHub 用户名发给平台维护者。
 >
 > https://github.com/velotricai/skills-install/issues/new?template=join-org.yml&title=%5B%E5%8A%A0%E5%85%A5%E7%94%B3%E8%AF%B7%5D
 >
-> 等管理员批准、你收到邮件或 issue 显示‘已邀请’后告诉我‘好了’，我会继续检查。"
+> 等平台维护者批准、你收到邮件或 issue 显示‘已邀请’后告诉我‘好了’，我会继续检查。"
 
 用户说"好了"后，AI 等 30 秒，再检查：
 
@@ -288,7 +288,7 @@ bash ~/velotric-skills/velotric-skill-meta/scripts/install.sh
 如果用户当前就是招聘 / HR 场景，继续执行：
 
 ```bash
-bash ~/velotric-skills/velotric-skill-meta/scripts/install.sh --add ops-hiring-workflow
+bash ~/velotric-skills/velotric-skill-meta/scripts/install.sh --add velotric-ops-hiring-workflow
 ```
 
 ### Windows PowerShell 分支
@@ -311,7 +311,7 @@ powershell -ExecutionPolicy Bypass -File "$DefaultHome\velotric-skill-meta\scrip
 如果用户当前就是招聘 / HR 场景，继续执行：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File "$DefaultHome\velotric-skill-meta\scripts\install.ps1" -Add ops-hiring-workflow
+powershell -ExecutionPolicy Bypass -File "$DefaultHome\velotric-skill-meta\scripts\install.ps1" -Add velotric-ops-hiring-workflow
 ```
 
 > ⚠️ **Junction 失败回退提示**：如果 install 输出 `junction failed, falling back to copy`（多发生在无管理员权限或跨卷场景），后续 `vsk-update` 拉到的更新**不会**自动反映到 skill 加载目录——必须重新跑 `install.ps1` 才能生效。建议解决方法：以管理员身份运行 PowerShell 重装一次，让 Junction 创建成功，之后 `vsk-update` 就是即时生效。
@@ -324,8 +324,9 @@ powershell -ExecutionPolicy Bypass -File "$DefaultHome\velotric-skill-meta\scrip
 
 ```bash
 ls -la ~/velotric-skills/.git >/dev/null && echo "✓ 仓库已就位"
-ls ~/.agents/skills/velotric-skill-meta >/dev/null && echo "✓ velotric-skill-meta 已链接"
-test -e ~/.agents/skills/ops-hiring-workflow && echo "✓ ops-hiring-workflow 已链接（如果你选择安装招聘 skill）" || true
+ls ~/.agents/skills/velotric-skill-meta >/dev/null && echo "✓ velotric-skill-meta 已链接 (.agents)"
+ls ~/.workbuddy/skills/velotric-skill-meta >/dev/null && echo "✓ velotric-skill-meta 已链接 (.workbuddy)"
+test -e ~/.agents/skills/velotric-ops-hiring-workflow && echo "✓ velotric-ops-hiring-workflow 已链接（如果你选择安装招聘 skill）" || true
 ```
 
 ### Windows PowerShell 分支
@@ -333,7 +334,8 @@ test -e ~/.agents/skills/ops-hiring-workflow && echo "✓ ops-hiring-workflow �
 ```powershell
 Test-Path "$DefaultHome\.git"
 Test-Path "$env:USERPROFILE\.agents\skills\velotric-skill-meta\SKILL.md"
-if (Test-Path "$env:USERPROFILE\.agents\skills\ops-hiring-workflow\SKILL.md") { "✓ ops-hiring-workflow 已链接（如果你选择安装招聘 skill）" }
+Test-Path "$env:USERPROFILE\.workbuddy\skills\velotric-skill-meta\SKILL.md"
+if (Test-Path "$env:USERPROFILE\.agents\skills\velotric-ops-hiring-workflow\SKILL.md") { "✓ velotric-ops-hiring-workflow 已链接（如果你选择安装招聘 skill）" }
 Get-Content "$env:USERPROFILE\.velotric-skills\installed.txt"
 ```
 
@@ -341,7 +343,7 @@ Get-Content "$env:USERPROFILE\.velotric-skills\installed.txt"
 
 ## 第 5 步：让用户立即体验（aha moment）
 
-⚠️ 重要：**重启 Codex / Claude Code 会话**让它加载新装的 skill。macOS 可以 Cmd+Q；Windows 直接关闭窗口后重新打开。
+⚠️ 重要：**重启 Codex / WorkBuddy / Claude Code 会话**让它加载新装的 skill。macOS 可以 Cmd+Q；Windows 直接关闭窗口后重新打开。
 
 跟用户说：
 
@@ -350,7 +352,7 @@ Get-Content "$env:USERPROFILE\.velotric-skills\installed.txt"
 > 你现在已经装好 Velotric 的 skill 管理入口。接下来先让 AI 列出公司可用 skill，再按你的角色安装具体 skill。
 >
 > **请你做两件事**：
-> 1. 关掉当前 Codex 窗口（Cmd+Q），重开
+> 1. 关掉当前 Codex / WorkBuddy / Claude Code 窗口（macOS 按 Cmd+Q，Windows 关闭窗口），重开
 > 2. 跟它说一句话试试看：
 >
 >    \`\`\`
@@ -361,20 +363,20 @@ Get-Content "$env:USERPROFILE\.velotric-skills\installed.txt"
 
 不要把 `[你的岗位/场景]` 这种占位符原样交给用户复制。若不知道用户岗位，安装完成后问一句"你主要做什么岗位/场景？"，再给他一条带真实岗位的提示词。
 
-如果用户是 Adam / CEO / 高层 owner，首装后的第一句不要让他看仓库，也不要让他先学 GitHub。让他直接验证两件事：公司 skill 目录能不能出现，以及他自己的 skill 如何进入公司机制。
+如果用户想把自己的工作流程沉淀为团队 skill（业务领域贡献者），首装后的第一句不要让他先看仓库，也不要让他先学 GitHub。让他直接验证两件事：公司 skill 目录能不能出现，以及他自己的工作流程如何进入公司机制。
 
 跟他说：
 
-> "如果你是 Adam，重开 AI 后直接说这句：
+> "如果你想把自己的工作经验整理成团队 skill，重开 AI 后直接说这句：
 >
 > \`\`\`
-> 公司有什么 skill？我是 Adam，下一步怎么把我的 business thinking skill 第一版发到公司仓库。
+> 公司有什么 skill？我想把自己的一个工作流程整理成团队 skill 发到公司仓库。
 > \`\`\`
 >
-> 预期结果：AI 应该先说明现在默认只装了 `velotric-skill-meta`，然后告诉你可以把本地文件夹、截图、会议纪要或一段说明交给它；AI 会帮你整理成 `SKILL.md`、补版本和 owner、跑审计并开 PR。你不需要先懂 Git、YAML 或 PR。"
+> 预期结果：AI 应该先说明现在默认只装了 `velotric-skill-meta`，然后告诉你可以把本地文件夹、截图、文档或一段流程说明交给它；AI 会帮你整理成 `SKILL.md`、补版本和 owner、跑脱敏审计并开 PR。你不需要先懂 Git、YAML 或 PR。"
 
 如果用户是招聘 / HR 场景，让他试这个：
-> "用 ops-hiring-workflow 帮我初始化一个岗位：[岗位名 + 简单背景]"
+> "用 velotric-ops-hiring-workflow 帮我初始化一个岗位：[岗位名 + 简单背景]"
 
 ---
 
@@ -382,7 +384,7 @@ Get-Content "$env:USERPROFILE\.velotric-skills\installed.txt"
 
 | 现象 | 怎么办 |
 |---|---|
-| 2 分钟内没收到 GitHub 邀请 | 飞书 @ perry，提供你的 GitHub username 和申请 issue 链接 |
+| 2 分钟内没收到 GitHub 邀请 | 在内部飞书联系平台维护者，提供你的 GitHub username 和申请 issue 链接 |
 | `gh: command not found` | macOS 检查 Homebrew；Windows 用 `winget install --id GitHub.cli -e` |
 | Homebrew 只创建了 `/opt/homebrew` 但没有 `bin/brew` | 安装窗口提前中断；重新用 Terminal.app 跑安装，等回到提示符后再验证 |
 | Windows 安装 gh 时 msstore 源报错 | 改用 `winget install --id GitHub.cli -e --source winget` |
@@ -391,16 +393,16 @@ Get-Content "$env:USERPROFILE\.velotric-skills\installed.txt"
 | GitHub 登录后又要求补 scope | 不为组织成员检查补 scope；改用 `gh repo view velotricai/velotric-skills` 判断私有仓库访问权 |
 | `github.com/login/device/code` 网络超时 | 换网络/热点后重试；仍失败时找平台维护者，不走普通用户 PAT 路径 |
 | 用户把 GitHub token 发进聊天 | 立即去 GitHub 撤销该 token；重新用 `gh auth login --git-protocol https --web` 登录，不要在聊天里传 token |
-| Codex/Claude 收不到 skill | 关掉 AI 窗口（Cmd+Q）重开，让它重新加载 skill |
+| Codex / WorkBuddy / Claude Code 收不到 skill | 关掉 AI 窗口（macOS 按 Cmd+Q，Windows 关闭窗口）重开，让它重新加载 skill |
 | Windows 上 `vsk-list` 不存在 | 开新 PowerShell，或运行 `. $PROFILE` |
 | Windows 上链接失败 | `install.ps1` 会自动从 Junction fallback 到复制；仍失败时检查用户目录权限 |
-| 装到一半报错 | 在 Terminal 跑 `vsk-status` 一行命令，把输出贴给 perry |
+| 装到一半报错 | 在 Terminal 跑 `vsk-status` 一行命令，把输出发给平台维护者 |
 
 完整诊断：跟你的 AI 说"刚才报错了"，velotric-skill-meta 的 J 分支会引导。
 
 ---
 
-**版本**：v0.8.8
-**更新**：2026-04-28
+**版本**：v0.9.0
+**更新**：2026-12-17
 **仓库**：https://github.com/velotricai/velotric-skills（私有，需 org 成员资格）
-**维护**：@PerryChen / @velotricai/platform-maintainers
+**维护**：@velotricai/platform-maintainers
